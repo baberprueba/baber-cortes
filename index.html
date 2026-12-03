@@ -308,32 +308,13 @@
                 </div>
               </div>
             </div>
-
-            <div class="bg-barber-card border border-barber-border rounded-2xl p-5 space-y-3">
-              <div class="flex items-start gap-3">
-                <div class="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
-                  <i data-lucide="clock" class="w-5 h-5"></i>
-                </div>
-                <div>
-                  <h3 class="text-sm font-bold text-white">Recordatorio de Fade (4 Semanas)</h3>
-                  <p class="text-xs text-zinc-400 mt-1 leading-relaxed">
-                    Cuando pasan 28 días desde tu último corte y el degradado empieza a perder forma, te enviamos un aviso por WhatsApp para que no pierdas tu estilo.
-                  </p>
-                </div>
-              </div>
-
-              <button id="btn-simulate-4weeks" onclick="simulateFourWeeks()" class="hidden w-full py-2.5 px-4 rounded-xl bg-barber-surface hover:bg-zinc-800 border border-barber-gold/30 text-xs font-semibold text-barber-goldLight transition flex items-center justify-center gap-2">
-                <i data-lucide="fast-forward" class="w-4 h-4"></i>
-                <span>Simular paso de 4 semanas sin venir (Test)</span>
-              </button>
-            </div>
           </div>
         </div>
       </section>
 
       <!-- ==================== PANEL BARBERO ==================== -->
       <section id="view-barber" class="hidden space-y-6">
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div class="bg-barber-card border border-barber-border rounded-2xl p-4">
             <span class="text-[11px] text-zinc-400 block">Clientes Activos</span>
             <span id="stat-total-clients" class="text-2xl font-bold text-white mt-1 block">0</span>
@@ -341,10 +322,6 @@
           <div class="bg-barber-card border border-barber-border rounded-2xl p-4">
             <span class="text-[11px] text-zinc-400 block">Premios Disponibles</span>
             <span id="stat-ready-free" class="text-2xl font-bold text-barber-goldLight mt-1 block">0</span>
-          </div>
-          <div class="bg-barber-card border border-barber-border rounded-2xl p-4">
-            <span class="text-[11px] text-zinc-400 block">Con Fade Vencido (+28d)</span>
-            <span id="stat-overdue" class="text-2xl font-bold text-amber-400 mt-1 block">0</span>
           </div>
           <div class="bg-barber-card border border-barber-border rounded-2xl p-4">
             <span class="text-[11px] text-zinc-400 block">Sellos Activos</span>
@@ -358,10 +335,6 @@
             <input type="text" id="barber-search" oninput="renderBarberList()" placeholder="Buscar cliente por nombre, teléfono o código VIP..." class="w-full bg-barber-surface border border-barber-border rounded-xl pl-10 pr-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-barber-gold">
           </div>
           <div class="flex items-center gap-2">
-            <button onclick="runRetentionSweep()" class="px-3.5 py-2.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-xs font-semibold text-amber-300 transition flex items-center gap-1.5">
-              <i data-lucide="bell-ring" class="w-4 h-4"></i>
-              <span>Revisión 28 días</span>
-            </button>
             <button onclick="openNewClientModal()" class="px-4 py-2.5 rounded-xl gold-gradient text-black text-xs font-bold shadow hover:opacity-95 transition flex items-center gap-1.5">
               <i data-lucide="plus" class="w-4 h-4 stroke-[2.5]"></i>
               <span>Alta Cliente</span>
@@ -381,7 +354,7 @@
               <span>Motor de Mensajes Automáticos (WhatsApp / Push)</span>
             </h2>
             <p class="text-xs text-zinc-400 mt-1">
-              Registro guardado en Supabase: avisos por 10% OFF (3er corte), Corte Gratis (5to corte), +1 corte por traer un amigo y repaso de fade a las 4 semanas.
+              Registro guardado en Supabase: avisos por 10% OFF (3er corte), Corte Gratis (5to corte) y +1 corte por traer un amigo.
             </p>
           </div>
           <button onclick="clearLogs()" class="px-3 py-1.5 rounded-lg bg-barber-surface hover:bg-zinc-800 border border-barber-border text-xs text-zinc-400 hover:text-white transition shrink-0">
@@ -507,8 +480,7 @@
         discount10Redeemed: Boolean(row.discount_10_used),
         refCode: row.codigo_vip || `VIP-${row.id}`,
         lastVisitISO: row.ultimo_corte,
-        daysSinceLastVisit: getDaysSince(row.ultimo_corte),
-        fadeAlertSent: Boolean(row.fade_alert_sent)
+        daysSinceLastVisit: getDaysSince(row.ultimo_corte)
       }));
 
       if (!selectedClientId && clients.length > 0) {
@@ -623,8 +595,7 @@
           total_cortes: 1,
           codigo_vip: newCode,
           ultimo_corte: new Date().toISOString(),
-          discount_10_used: false,
-          fade_alert_sent: false
+          discount_10_used: false
         }])
         .select()
         .single();
@@ -714,7 +685,6 @@
 
       const barberNav = document.getElementById('barber-nav-tabs');
       const barberSwitcherBar = document.getElementById('barber-client-switcher-bar');
-      const btnSim4Weeks = document.getElementById('btn-simulate-4weeks');
       const roleSubtitle = document.getElementById('header-role-subtitle');
 
       if (session.role === 'client') {
@@ -725,14 +695,12 @@
         }
         barberNav.classList.add('hidden');
         barberSwitcherBar.classList.add('hidden');
-        btnSim4Weeks.classList.add('hidden');
         roleSubtitle.textContent = 'Mi Tarjeta VIP';
         selectedClientId = session.clientId;
         switchTab('client');
       } else {
         barberNav.classList.remove('hidden');
         barberSwitcherBar.classList.remove('hidden');
-        btnSim4Weeks.classList.remove('hidden');
         roleSubtitle.textContent = 'Panel de Control Barbero';
         switchTab('barber');
       }
@@ -815,7 +783,6 @@
       const updates = { total_cortes: newStamps };
       if (reason === 'normal') {
         updates.ultimo_corte = new Date().toISOString();
-        updates.fade_alert_sent = false;
       }
 
       const { error } = await db
@@ -906,8 +873,7 @@
         .update({
           total_cortes: 0,
           discount_10_used: false,
-          ultimo_corte: new Date().toISOString(),
-          fade_alert_sent: false
+          ultimo_corte: new Date().toISOString()
         })
         .eq('id', clientId);
 
@@ -1116,26 +1082,6 @@
       window.open(`https://wa.me/?text=${text}`, '_blank');
     }
 
-    async function simulateFourWeeks() {
-      if (session?.role !== 'barber') return;
-      const client = clients.find(c => c.id === selectedClientId);
-      if (!client) return;
-
-      const past28Days = new Date(Date.now() - 28 * 24 * 60 * 60 * 1000).toISOString();
-      await db
-        .from('clientes')
-        .update({ ultimo_corte: past28Days, fade_alert_sent: true })
-        .eq('id', client.id);
-
-      await fetchClientsFromDB();
-      await triggerAutomation(
-        client,
-        '4 Semanas sin venir',
-        `💈 ¿Repasamos ese fade, ${client.name.split(' ')[0]}? Ya pasaron 4 semanas desde tu último corte en BARBER CLUB. ¡Escríbenos y te guardamos silla!`
-      );
-      renderAll();
-    }
-
     function renderBarberList() {
       const query = (document.getElementById('barber-search')?.value || '').toLowerCase().trim();
       const filtered = clients.filter(c =>
@@ -1147,7 +1093,6 @@
       document.getElementById('stat-total-clients').textContent = clients.length;
       const readyRewardsCount = clients.filter(c => c.stamps >= 5 || (c.stamps >= 3 && !c.discount10Redeemed)).length;
       document.getElementById('stat-ready-free').textContent = readyRewardsCount;
-      document.getElementById('stat-overdue').textContent = clients.filter(c => c.daysSinceLastVisit >= 28).length;
       document.getElementById('stat-total-stamps').textContent = clients.reduce((acc, c) => acc + c.stamps, 0);
 
       const container = document.getElementById('barber-clients-list');
@@ -1157,7 +1102,6 @@
       }
 
       container.innerHTML = filtered.map(c => {
-        const isOverdue = c.daysSinceLastVisit >= 28;
         const canRedeem10 = c.stamps >= 3 && !c.discount10Redeemed && c.stamps < 5;
         let miniDots = '';
         for (let i = 1; i <= 5; i++) {
@@ -1216,10 +1160,7 @@
                 <button onclick="deleteClient(${c.id})" title="Eliminar cliente" class="p-1.5 rounded-lg bg-barber-surface hover:bg-rose-500/20 border border-barber-border hover:border-rose-500/40 text-zinc-400 hover:text-rose-400 transition">
                   <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                 </button>
-                ${isOverdue 
-                  ? `<span class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/15 text-amber-400 border border-amber-500/30 text-[10px] font-bold"><i data-lucide="alert-circle" class="w-3 h-3"></i> ${c.daysSinceLastVisit}d sin venir</span>`
-                  : `<span class="text-[11px] text-zinc-500">Última: ${c.daysSinceLastVisit === 0 ? 'Hoy' : `hace ${c.daysSinceLastVisit}d`}</span>`
-                }
+                <span class="text-[11px] text-zinc-500">Última: ${c.daysSinceLastVisit === 0 ? 'Hoy' : `hace ${c.daysSinceLastVisit}d`}</span>
               </div>
             </div>
 
@@ -1229,27 +1170,6 @@
       }).join('');
 
       lucide.createIcons();
-    }
-
-    async function runRetentionSweep() {
-      let triggeredCount = 0;
-      for (const c of clients) {
-        if (c.daysSinceLastVisit >= 28 && !c.fadeAlertSent) {
-          triggeredCount++;
-          await db.from('clientes').update({ fade_alert_sent: true }).eq('id', c.id);
-          await triggerAutomation(
-            c,
-            'Revisión 4 Semanas',
-            `💈 ¿Repasamos ese fade, ${c.name.split(' ')[0]}? Llevas ${c.daysSinceLastVisit} días desde tu último corte. ¡Te esperamos en BARBER CLUB!`
-          );
-        }
-      }
-
-      if (triggeredCount === 0) {
-        showWhatsAppToast('Sistema al día', 'Revisión 28 días', 'Todos los clientes con más de 4 semanas ya fueron notificados.');
-      }
-      await fetchClientsFromDB();
-      renderBarberList();
     }
 
     function openNewClientModal() {
@@ -1282,8 +1202,7 @@
           total_cortes: 1,
           codigo_vip: newCode,
           ultimo_corte: new Date().toISOString(),
-          discount_10_used: false,
-          fade_alert_sent: false
+          discount_10_used: false
         }])
         .select()
         .single();
