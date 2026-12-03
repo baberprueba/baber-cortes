@@ -6,242 +6,43 @@
   <title>BARBER CLUB — Tarjeta Digital & Retención VIP</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- SDK oficial de Supabase -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <script>
-    // ==========================================
-// 1. CONEXIÓN CON TU BASE DE DATOS SUPABASE
-// ==========================================
-// PEGÁ ACÁ TUS CREDENCIALES REALES (Las que sacaste de Project Settings -> API)
-const SUPABASE_URL = "https://supabase.co"; 
-const SUPABASE_KEY = "sb_publishable_tu_clave_publicable_aca"; 
+    // ========================================================
+    // CONFIGURACIÓN DE SUPABASE
+    // ========================================================
+    const SUPABASE_URL = "https://ummdrmzschtrqjuqcuhs.supabase.co";
+    const SUPABASE_KEY = "sb_publishable_kqdJBFWMpQHgUZHLV392hw_XYD3ut7i";
+    const PIN_BARBERO = "1234";
 
-const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+    const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
-// Variables de estado del sistema
-let clienteActual = null;
-const PIN_BARBERO = "1234";
-
-// ==========================================
-// 2. LÓGICA DE LOGIN Y ALTA DE CLIENTES VIP
-// ==========================================
-async function ingresarCliente() {
-    // Capturamos los campos idénticos a tu diseño
-    const inputWhatsapp = document.getElementById("input-whatsapp").value.trim();
-    const seccionNombreNuevo = document.getElementById("seccion-nombre-nuevo");
-    const inputNombre = document.getElementById("input-nombre-completo")?.value.trim();
-    const inputCodigoInvitacion = document.getElementById("input-codigo-vip")?.value.trim();
-
-    if (!inputWhatsapp) {
-        alert("Por favor, ingresa tu número de teléfono / WhatsApp.");
-        return;
-    }
-
-    try {
-        // Consultamos en tiempo real si el cliente existe en Supabase
-        const { data: cliente, error } = await db
-            .from('clientes')
-            .select('*')
-            .eq('whatsapp', inputWhatsapp)
-            .maybeSingle();
-
-        if (error) throw error;
-
-        if (cliente) {
-            // Caso A: El cliente ya existe, cargamos su tarjeta digital
-            clienteActual = cliente;
-            abrirTarjetaVIP(cliente);
-        } else {
-            // Caso B: El número no está registrado en la base de datos
-            if (!seccionNombreNuevo || seccionNombreNuevo.style.display === "none" || seccionNombreNuevo.style.display === "") {
-                if (seccionNombreNuevo) seccionNombreNuevo.style.display = "block";
-                alert("¡Número nuevo! Completa tu nombre para activar tu tarjeta VIP ahora mismo.");
-            } else if (inputNombre) {
-                // Generamos un código único usando su primer nombre en mayúsculas
-                const primerNombre = inputNombre.split(" ")[0].toUpperCase();
-                const codigoVipGenerado = `${primerNombre}-${Math.floor(1000 + Math.random() * 9000)}-VIP`;
-
-                // Insertamos el nuevo cliente en la tabla
-                const { data: nuevoCliente, error: errorInsert } = await db
-                    .from('clientes')
-                    .insert([{
-                        nombre: inputNombre,
-                        whatsapp: inputWhatsapp,
-                        total_cortes: 0,
-                        codigo_vip: codigoVipGenerado,
-                        ultimo_corte: new Date().toISOString()
-                    }])
-                    .select()
-                    .single();
-
-                if (errorInsert) throw errorInsert;
-
-                // Si se registró usando el código de un amigo, le sumamos +1 corte al amigo
-                if (inputCodigoInvitacion) {
-                    await procesarInvitacionAmigo(inputCodigoInvitacion);
-                }
-
-                clienteActual = nuevoCliente;
-                alert(`¡Tarjeta VIP Activada! Bienvenido, ${nuevoCliente.nombre}`);
-                if (seccionNombreNuevo) seccionNombreNuevo.style.display = "none";
-                abrirTarjetaVIP(nuevoCliente);
-            } else {
-                alert("Por favor, ingresa tu Nombre y Apellido para continuar.");
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', 'sans-serif'],
+            display: ['"Cinzel"', 'serif'],
+          },
+          colors: {
+            barber: {
+              bg: '#09090B',
+              card: '#121215',
+              surface: '#1A1A1F',
+              border: '#27272E',
+              gold: '#D4AF37',
+              goldLight: '#F3D06B',
+              goldDark: '#9E7E1B',
             }
+          }
         }
-    } catch (err) {
-        console.error(err);
-        alert("Hubo un error al conectar con Supabase.");
+      }
     }
-}
-
-// Premiar al amigo que lo invitó aportándole +1 corte
-async function procesarInvitacionAmigo(codigo) {
-    try {
-        const { data: amigo, error } = await db
-            .from('clientes')
-            .select('*')
-            .eq('codigo_vip', codigo.trim().toUpperCase())
-            .maybeSingle();
-
-        if (amigo) {
-            const nuevosCortesAmigo = amigo.total_cortes + 1;
-            await db
-                .from('clientes')
-                .update({ total_cortes: nuevosCortesAmigo })
-                .eq('id', amigo.id);
-                
-            registrarDisparoMensaje(amigo.whatsapp, `¡Tu amigo se registró con tu código! Sumaste +1 corte extra en tu tarjeta.`);
-        }
-    } catch (e) {
-        console.error("No se pudo procesar el código de invitación", e);
-    }
-}
-
-// ==========================================
-// 3. SECCIÓN DEL BARBERO: SUMAR CORTES REALES
-// ==========================================
-async function sumarCorteDesdePanel() {
-    const pinIngresado = document.getElementById("input-pin-barbero").value;
-
-    if (pinIngresado !== PIN_BARBERO) {
-        alert("PIN incorrecto. Intenta nuevamente.");
-        return;
-    }
-
-    if (!clienteActual) {
-        alert("Primero debes buscar o seleccionar un cliente en la sección de ingreso.");
-        return;
-    }
-
-    try {
-        const nuevosCortes = clienteActual.total_cortes + 1;
-
-        // 1. Actualizamos el total de cortes en la tabla clientes
-        const { data: clienteActualizado, error: errorUpdate } = await db
-            .from('clientes')
-            .update({ 
-                total_cortes: nuevosCortes,
-                ultimo_corte: new Date().toISOString()
-            })
-            .eq('id', clienteActual.id)
-            .select()
-            .single();
-
-        if (errorUpdate) throw errorUpdate;
-
-        // 2. Insertamos la auditoría en el historial_cortes
-        await db
-            .from('historial_cortes')
-            .insert([{ cliente_id: clienteActual.id }]);
-
-        clienteActual = clienteActualizado;
-        
-        // Actualizamos los componentes visuales
-        abrirTarjetaVIP(clienteActual);
-        alert(`¡Corte registrado con éxito! ${clienteActual.nombre} ahora tiene ${clienteActual.total_cortes} cortes.`);
-
-        // 3. Evaluamos si el motor debe notificar un beneficio
-        evaluarMensajesPremios(clienteActual);
-
-    } catch (err) {
-        console.error(err);
-        alert("Error al intentar registrar el corte en la base de datos.");
-    }
-}
-
-// ==========================================
-// 4. MOTOR DE MENSAJES AUTOMÁTICOS
-// ==========================================
-function evaluarMensajesPremios(cliente) {
-    let mensaje = "";
-    if (cliente.total_cortes === 3) {
-        mensaje = `¡Felicidades ${cliente.nombre}! Llegaste a tu 3er corte. Tenés un 10% OFF disponible para usar cuando quieras.`;
-    } else if (cliente.total_cortes === 5) {
-        mensaje = `¡Espectacular ${cliente.nombre}! Completaste tu tarjeta VIP. ¡TU PRÓXIMO CORTE ES TOTALMENTE GRATIS! 🎁`;
-    }
-
-    if (mensaje) {
-        registrarDisparoMensaje(cliente.whatsapp, mensaje);
-    }
-}
-
-// Imprime los logs en tiempo real en tu recuadro negro de logs del HTML
-function registrarDisparoMensaje(whatsapp, texto) {
-    console.log(`[WhatsApp automático enviado a ${whatsapp}]: ${texto}`);
-    
-    const contenedorLogs = document.getElementById("historial-mensajes-container");
-    if (contenedorLogs) {
-        if (contenedorLogs.innerText.includes("Ningún mensaje disparado")) {
-            contenedorLogs.innerHTML = "";
-        }
-        const itemLog = document.createElement("div");
-        itemLog.style.marginBottom = "8px";
-        itemLog.style.borderBottom = "1px solid #111";
-        itemLog.style.paddingBottom = "4px";
-        itemLog.innerHTML = `[${new Date().toLocaleTimeString()}] <strong>Aviso enviado a ${whatsapp}:</strong> ${texto}`;
-        contenedorLogs.prepend(itemLog);
-    }
-}
-
-// Simular el recordatorio de Fade de las 4 semanas
-function simularPasoTiempoFade() {
-    if (!clienteActual) {
-        alert("Selecciona o busca un cliente primero para simular las 4 semanas.");
-        return;
-    }
-    const mensajeFade = `¡Hola ${clienteActual.nombre}! Ya pasaron 28 días desde tu último corte y el degradado va perdiendo forma. ¡Te esperamos esta semana en BARBER CLUB para recuperar el estilo! ⚡`;
-    registrarDisparoMensaje(clienteActual.whatsapp, mensajeFade);
-}
-
-// ==========================================
-// 5. ACTUALIZACIÓN DINÁMICA DE LA INTERFAZ
-// ==========================================
-function abrirTarjetaVIP(cliente) {
-    // Seteamos las etiquetas de texto con los valores reales traídos de Supabase
-    document.getElementById("txt-nombre-vip").innerText = cliente.nombre;
-    document.getElementById("txt-telefono-vip").innerText = cliente.whatsapp;
-    document.getElementById("txt-progreso-vip").innerText = `Progreso ${cliente.total_cortes} / 5`;
-    document.getElementById("txt-codigo-invitacion").innerText = cliente.codigo_vip;
-
-    // Pintar o vaciar los 5 slots de sellos según el progreso real del cliente
-    for (let i = 1; i <= 5; i++) {
-        const slotSello = document.getElementById(`sello-${i}`);
-        if (slotSello) {
-            if (i <= cliente.total_cortes) {
-                slotSello.classList.add("activo"); // Aplica tu estilo dorado/activo
-                slotSello.style.backgroundColor = "#d4af37";
-                slotSello.style.color = "#000";
-            } else {
-                slotSello.classList.remove("activo");
-                slotSello.style.backgroundColor = "transparent";
-                slotSello.style.color = "#262626";
-            }
-        }
-    }
-}
-
   </script>
   <style>
     body {
@@ -295,18 +96,15 @@ function abrirTarjetaVIP(cliente) {
   <!-- ==================== PANTALLA DE LOGIN ==================== -->
   <section id="login-screen" class="flex-1 flex items-center justify-center p-4">
     <div class="w-full max-w-md space-y-6">
-      <!-- Logo -->
       <div class="text-center space-y-2">
         <div class="w-14 h-14 rounded-2xl gold-gradient flex items-center justify-center text-black shadow-xl mx-auto">
           <i data-lucide="scissors" class="w-7 h-7 stroke-[2.5]"></i>
         </div>
         <h1 class="font-display font-bold text-2xl tracking-wider gold-text-gradient">BARBER CLUB</h1>
-        
+        <p class="text-xs text-zinc-400 tracking-widest uppercase">Tarjeta VIP & Fidelización en la Nube</p>
       </div>
 
-      <!-- Card de Acceso -->
       <div class="card-metallic border border-barber-border rounded-3xl p-6 sm:p-7 space-y-5">
-        <!-- Switch Rol: Cliente vs Barbero -->
         <div class="grid grid-cols-2 bg-barber-bg p-1 rounded-xl border border-barber-border">
           <button type="button" id="login-tab-client" onclick="switchLoginRole('client')" class="py-2.5 rounded-lg text-xs font-bold transition-all bg-barber-surface text-barber-goldLight border border-barber-gold/30 shadow flex items-center justify-center gap-2">
             <i data-lucide="smartphone" class="w-4 h-4"></i>
@@ -341,7 +139,7 @@ function abrirTarjetaVIP(cliente) {
             </div>
             <div>
               <label class="block text-xs font-medium text-emerald-400 mb-1">¿Te invitó un amigo? Código VIP (Opcional)</label>
-              <input type="text" id="login-new-ref" placeholder="Ej: MATEO-VIP" class="w-full bg-barber-surface border border-barber-border rounded-xl px-3.5 py-2.5 text-xs text-white uppercase placeholder:normal-case focus:outline-none focus:border-emerald-500">
+              <input type="text" id="login-new-ref" placeholder="Ej: MATEO-4821-VIP" class="w-full bg-barber-surface border border-barber-border rounded-xl px-3.5 py-2.5 text-xs text-white uppercase placeholder:normal-case focus:outline-none focus:border-emerald-500">
               <p class="text-[11px] text-zinc-400 mt-1">Al ingresar su código, tu amigo suma <strong class="text-emerald-300">+1 corte</strong> en su tarjeta.</p>
             </div>
           </div>
@@ -350,14 +148,6 @@ function abrirTarjetaVIP(cliente) {
             <span>Entrar a mi Tarjeta</span>
             <i data-lucide="arrow-right" class="w-4 h-4"></i>
           </button>
-
-          <!-- Accesos rápidos de prueba para clientes -->
-          <div class="pt-3 border-t border-barber-border/70">
-            <span class="text-[10px] uppercase tracking-wider text-zinc-500 block mb-2">Prueba rápida con clientes existentes:</span>
-            <div id="quick-client-pills" class="flex flex-wrap gap-1.5">
-              <!-- Se llena por JS -->
-            </div>
-          </div>
         </form>
 
         <!-- Formulario Login Barbero -->
@@ -369,7 +159,6 @@ function abrirTarjetaVIP(cliente) {
               <input type="password" id="login-barber-pin" inputmode="numeric" maxlength="6" required placeholder="••••" class="w-full bg-barber-surface border border-barber-border rounded-xl pl-10 pr-4 py-3 text-sm text-white tracking-widest placeholder-zinc-500 focus:outline-none focus:border-barber-gold">
             </div>
             <p id="barber-pin-error" class="hidden text-xs text-rose-400 mt-1.5">PIN incorrecto. Intenta nuevamente.</p>
-            <p class="text-[11px] text-zinc-500 mt-1.5">PIN de demostración: <strong class="text-zinc-300">1234</strong></p>
           </div>
 
           <button type="submit" class="w-full py-3 px-4 rounded-xl gold-gradient text-black text-xs font-extrabold uppercase tracking-wider shadow-lg hover:opacity-95 transition flex items-center justify-center gap-2">
@@ -381,7 +170,7 @@ function abrirTarjetaVIP(cliente) {
     </div>
   </section>
 
-  <!-- ==================== APLICACIÓN PRINCIPAL (OCULTA HASTA LOGIN) ==================== -->
+  <!-- ==================== APLICACIÓN PRINCIPAL ==================== -->
   <div id="app-shell" class="hidden flex-1 flex flex-col">
 
     <!-- Header & Navegación -->
@@ -397,7 +186,7 @@ function abrirTarjetaVIP(cliente) {
           </div>
         </div>
 
-        <!-- Selector de Vista (SOLO VISIBLE PARA BARBERO) -->
+        <!-- Selector de Vista (SOLO BARBERO) -->
         <nav id="barber-nav-tabs" class="hidden flex items-center bg-barber-card p-1 rounded-xl border border-barber-border order-3 sm:order-2 w-full sm:w-auto">
           <button onclick="switchTab('barber')" id="tab-barber" class="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all bg-barber-surface text-barber-goldLight border border-barber-gold/30 shadow">
             <i data-lucide="store" class="w-3.5 h-3.5"></i>
@@ -414,11 +203,15 @@ function abrirTarjetaVIP(cliente) {
           </button>
         </nav>
 
-        <!-- Botón Cerrar Sesión -->
-        <button onclick="logout()" class="order-2 sm:order-3 px-3 py-2 rounded-xl bg-barber-card hover:bg-zinc-800 border border-barber-border text-xs font-semibold text-zinc-300 hover:text-white transition flex items-center gap-1.5">
-          <i data-lucide="log-out" class="w-3.5 h-3.5 text-zinc-400"></i>
-          <span>Salir</span>
-        </button>
+        <div class="order-2 sm:order-3 flex items-center gap-2">
+          <button onclick="refreshFromCloud()" title="Actualizar desde la nube" class="p-2 rounded-xl bg-barber-card hover:bg-zinc-800 border border-barber-border text-zinc-300 hover:text-barber-goldLight transition">
+            <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+          </button>
+          <button onclick="logout()" class="px-3 py-2 rounded-xl bg-barber-card hover:bg-zinc-800 border border-barber-border text-xs font-semibold text-zinc-300 hover:text-white transition flex items-center gap-1.5">
+            <i data-lucide="log-out" class="w-3.5 h-3.5 text-zinc-400"></i>
+            <span>Salir</span>
+          </button>
+        </div>
       </div>
     </header>
 
@@ -427,7 +220,7 @@ function abrirTarjetaVIP(cliente) {
 
       <!-- ==================== VISTA CLIENTE ==================== -->
       <section id="view-client" class="space-y-6">
-        <!-- Barra superior de simulación QR (SOLO VISIBLE SI ENTRA EL BARBERO) -->
+        <!-- Barra superior de previsualización (SOLO BARBERO) -->
         <div id="barber-client-switcher-bar" class="hidden bg-barber-card border border-barber-border rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div class="flex items-center gap-3">
             <div class="w-9 h-9 rounded-lg bg-barber-gold/10 border border-barber-gold/30 flex items-center justify-center text-barber-gold shrink-0">
@@ -435,11 +228,11 @@ function abrirTarjetaVIP(cliente) {
             </div>
             <div>
               <p class="text-xs font-semibold text-zinc-200">Modo Previsualización de Tarjetas (Vista Barbero)</p>
-              <p class="text-[11px] text-zinc-400">Selecciona cualquier cliente para ver cómo ve su tarjeta desde su teléfono:</p>
+              <p class="text-[11px] text-zinc-400">Selecciona cualquier cliente para ver su tarjeta tal como la ve en su celular:</p>
             </div>
           </div>
           <div class="flex items-center gap-2 w-full sm:w-auto">
-            <select id="client-selector" onchange="selectClient(this.value)" class="flex-1 sm:w-52 bg-barber-surface border border-barber-border text-xs text-zinc-200 rounded-xl px-3 py-2 focus:outline-none focus:border-barber-gold">
+            <select id="client-selector" onchange="selectClient(this.value)" class="flex-1 sm:w-56 bg-barber-surface border border-barber-border text-xs text-zinc-200 rounded-xl px-3 py-2 focus:outline-none focus:border-barber-gold">
             </select>
           </div>
         </div>
@@ -456,12 +249,12 @@ function abrirTarjetaVIP(cliente) {
                     <i data-lucide="crown" class="w-3 h-3"></i>
                     <span>Miembro VIP</span>
                   </div>
-                  <h2 id="card-client-name" class="text-2xl font-bold text-white tracking-tight">Mateo Gómez</h2>
-                  <p id="card-client-phone" class="text-xs text-zinc-400 mt-0.5">351 482-1904</p>
+                  <h2 id="card-client-name" class="text-2xl font-bold text-white tracking-tight">—</h2>
+                  <p id="card-client-phone" class="text-xs text-zinc-400 mt-0.5">—</p>
                 </div>
                 <div class="text-right">
                   <span class="text-[11px] uppercase tracking-wider text-zinc-400 block">Progreso</span>
-                  <span id="card-stamp-count" class="text-2xl font-display font-bold gold-text-gradient">4 / 5</span>
+                  <span id="card-stamp-count" class="text-2xl font-display font-bold gold-text-gradient">0 / 5</span>
                 </div>
               </div>
 
@@ -477,15 +270,11 @@ function abrirTarjetaVIP(cliente) {
 
               <!-- Grid de 5 Sellos -->
               <div class="bg-black/40 border border-white/5 rounded-2xl p-4 sm:p-5 mb-5">
-                <div id="stamps-grid" class="grid grid-cols-5 gap-2.5 sm:gap-3.5">
-                  <!-- Se renderiza dinámicamente -->
-                </div>
+                <div id="stamps-grid" class="grid grid-cols-5 gap-2.5 sm:gap-3.5"></div>
               </div>
 
               <!-- Mensaje dinámico de estado -->
-              <div id="card-status-banner" class="rounded-xl p-3.5 flex items-center justify-between gap-3 bg-barber-surface/90 border border-barber-border">
-                <!-- Se renderiza dinámicamente -->
-              </div>
+              <div id="card-status-banner" class="rounded-xl p-3.5 flex items-center justify-between gap-3 bg-barber-surface/90 border border-barber-border"></div>
 
               <!-- Pie de tarjeta con QR personal y última visita -->
               <div class="mt-6 pt-5 border-t border-white/10 flex items-center justify-between gap-4">
@@ -493,21 +282,17 @@ function abrirTarjetaVIP(cliente) {
                   <p class="text-[11px] text-zinc-400 uppercase tracking-wider">Último corte</p>
                   <p id="card-last-visit" class="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
                     <i data-lucide="calendar" class="w-3.5 h-3.5 text-barber-gold"></i>
-                    <span>Hace 12 días</span>
+                    <span>—</span>
                   </p>
                   <p class="text-[11px] text-zinc-500">Muestra este QR al barbero al pagar</p>
                 </div>
-                <div id="client-qr-box" class="bg-white p-2 rounded-xl shadow-md shrink-0" title="Código QR personal del cliente">
-                  <!-- SVG QR generado dinámicamente -->
-                </div>
+                <div id="client-qr-box" class="bg-white p-2 rounded-xl shadow-md shrink-0" title="Código QR personal del cliente"></div>
               </div>
             </div>
           </div>
 
           <!-- Columna Derecha: Referidos & Info / Simulador -->
           <div class="lg:col-span-5 space-y-4">
-            
-            <!-- Regla 2: Trae un amigo = +1 Corte -->
             <div class="bg-barber-card border border-barber-border rounded-2xl p-5 space-y-4">
               <div class="flex items-start gap-3">
                 <div class="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
@@ -527,7 +312,7 @@ function abrirTarjetaVIP(cliente) {
               <div class="bg-barber-surface border border-barber-border rounded-xl p-3 flex items-center justify-between gap-2">
                 <div>
                   <span class="text-[10px] uppercase tracking-wider text-zinc-400 block">Tu código de invitación</span>
-                  <span id="client-ref-code" class="font-mono font-bold text-sm text-barber-goldLight tracking-wider">MATEO-VIP</span>
+                  <span id="client-ref-code" class="font-mono font-bold text-sm text-barber-goldLight tracking-wider">—</span>
                 </div>
                 <div class="flex items-center gap-2">
                   <button onclick="copyReferralCode()" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-medium text-zinc-200 transition flex items-center gap-1.5">
@@ -542,7 +327,6 @@ function abrirTarjetaVIP(cliente) {
               </div>
             </div>
 
-            <!-- Recordatorio de Fade (4 Semanas) -->
             <div class="bg-barber-card border border-barber-border rounded-2xl p-5 space-y-3">
               <div class="flex items-start gap-3">
                 <div class="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
@@ -556,20 +340,17 @@ function abrirTarjetaVIP(cliente) {
                 </div>
               </div>
 
-              <!-- Botón simulador SOLO VISIBLE PARA BARBERO -->
               <button id="btn-simulate-4weeks" onclick="simulateFourWeeks()" class="hidden w-full py-2.5 px-4 rounded-xl bg-barber-surface hover:bg-zinc-800 border border-barber-gold/30 text-xs font-semibold text-barber-goldLight transition flex items-center justify-center gap-2">
                 <i data-lucide="fast-forward" class="w-4 h-4"></i>
                 <span>Simular paso de 4 semanas sin venir (Test)</span>
               </button>
             </div>
-
           </div>
         </div>
       </section>
 
       <!-- ==================== PANEL BARBERO ==================== -->
       <section id="view-barber" class="hidden space-y-6">
-        <!-- Métricas rápidas -->
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div class="bg-barber-card border border-barber-border rounded-2xl p-4">
             <span class="text-[11px] text-zinc-400 block">Clientes Activos</span>
@@ -584,12 +365,11 @@ function abrirTarjetaVIP(cliente) {
             <span id="stat-overdue" class="text-2xl font-bold text-amber-400 mt-1 block">0</span>
           </div>
           <div class="bg-barber-card border border-barber-border rounded-2xl p-4">
-            <span class="text-[11px] text-zinc-400 block">Sellos Otorgados</span>
+            <span class="text-[11px] text-zinc-400 block">Sellos Activos</span>
             <span id="stat-total-stamps" class="text-2xl font-bold text-emerald-400 mt-1 block">0</span>
           </div>
         </div>
 
-        <!-- Barra de herramientas del Barbero -->
         <div class="bg-barber-card border border-barber-border rounded-2xl p-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
           <div class="relative flex-1">
             <i data-lucide="search" class="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
@@ -607,10 +387,7 @@ function abrirTarjetaVIP(cliente) {
           </div>
         </div>
 
-        <!-- Lista de Clientes en Mostrador -->
-        <div id="barber-clients-list" class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <!-- Se renderiza dinámicamente -->
-        </div>
+        <div id="barber-clients-list" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
       </section>
 
       <!-- ==================== CENTRO DE AUTOMATIZACIONES ==================== -->
@@ -622,7 +399,7 @@ function abrirTarjetaVIP(cliente) {
               <span>Motor de Mensajes Automáticos (WhatsApp / Push)</span>
             </h2>
             <p class="text-xs text-zinc-400 mt-1">
-              Registro en tiempo real de cada disparo automático: avisos por 10% OFF (3er corte), Corte Gratis (5to corte), +1 corte por traer un amigo y repaso de fade a las 4 semanas.
+              Registro guardado en Supabase: avisos por 10% OFF (3er corte), Corte Gratis (5to corte), +1 corte por traer un amigo y repaso de fade a las 4 semanas.
             </p>
           </div>
           <button onclick="clearLogs()" class="px-3 py-1.5 rounded-lg bg-barber-surface hover:bg-zinc-800 border border-barber-border text-xs text-zinc-400 hover:text-white transition shrink-0">
@@ -630,9 +407,7 @@ function abrirTarjetaVIP(cliente) {
           </button>
         </div>
 
-        <div id="automation-logs-list" class="space-y-3">
-          <!-- Se renderiza dinámicamente -->
-        </div>
+        <div id="automation-logs-list" class="space-y-3"></div>
       </section>
 
     </main>
@@ -665,7 +440,7 @@ function abrirTarjetaVIP(cliente) {
             <i data-lucide="users" class="w-3.5 h-3.5"></i>
             <span>¿Viene invitado por un amigo? (Opcional)</span>
           </label>
-          <input type="text" id="new-ref-code" placeholder="Código del amigo (ej: MATEO-VIP)" class="w-full bg-barber-surface border border-barber-border rounded-lg px-3 py-2 text-xs text-white uppercase placeholder:normal-case focus:outline-none focus:border-emerald-500">
+          <input type="text" id="new-ref-code" placeholder="Código del amigo (ej: MATEO-4821-VIP)" class="w-full bg-barber-surface border border-barber-border rounded-lg px-3 py-2 text-xs text-white uppercase placeholder:normal-case focus:outline-none focus:border-emerald-500">
           <p class="text-[11px] text-zinc-400">Al registrarse y cortarse con un código válido, el amigo que lo invitó suma <strong class="text-emerald-300">+1 corte</strong> en su tarjeta.</p>
         </div>
 
@@ -704,97 +479,99 @@ function abrirTarjetaVIP(cliente) {
   </div>
 
   <script>
-    // ==================== CONFIGURACIÓN & PERSISTENCIA ====================
-    const STORAGE_KEY = 'barber_club_state_v4';
-    const BARBER_PIN = '1234'; // PIN de acceso para el barbero
-
-    const defaultState = {
-      session: null, // { role: 'client' | 'barber', clientId?: string }
-      selectedClientId: 'c1',
-      clients: [
-        {
-          id: 'c1',
-          name: 'Mateo Gómez',
-          phone: '351 482-1904',
-          stamps: 4,
-          discount10Redeemed: true,
-          refCode: 'MATEO-VIP',
-          daysSinceLastVisit: 12,
-          fadeAlertSent: false
-        },
-        {
-          id: 'c2',
-          name: 'Julián Paredes',
-          phone: '351 619-3320',
-          stamps: 3,
-          discount10Redeemed: false,
-          refCode: 'JULIAN-VIP',
-          daysSinceLastVisit: 9,
-          fadeAlertSent: false
-        },
-        {
-          id: 'c3',
-          name: 'Tomás Villalba',
-          phone: '351 304-8871',
-          stamps: 2,
-          discount10Redeemed: false,
-          refCode: 'TOMAS-VIP',
-          daysSinceLastVisit: 29,
-          fadeAlertSent: false
-        },
-        {
-          id: 'c4',
-          name: 'Facundo Ríos',
-          phone: '351 740-1129',
-          stamps: 5,
-          discount10Redeemed: true,
-          refCode: 'FACU-VIP',
-          daysSinceLastVisit: 4,
-          fadeAlertSent: false
-        }
-      ],
-      logs: [
-        {
-          id: 'l1',
-          time: 'Hoy, 14:20',
-          clientName: 'Mateo Gómez',
-          phone: '351 482-1904',
-          trigger: 'Falta 1 sello (4/5)',
-          message: '🔥 ¡Mateo! Te falta solo 1 sello para tu corte GRATIS en BARBER CLUB. ¿Reservamos tu lugar esta semana?'
-        },
-        {
-          id: 'l2',
-          time: 'Hoy, 11:05',
-          clientName: 'Julián Paredes',
-          phone: '351 619-3320',
-          trigger: '10% OFF Desbloqueado (3/5)',
-          message: '✂️ ¡Crack Julián! Ya tienes 3 sellos y desbloqueaste un 10% DE DESCUENTO para tu próximo corte (y sigues sumando para el corte gratis al 5to).'
-        }
-      ]
-    };
-
-    let state = loadState();
+    // ==================== ESTADO EN MEMORIA + SINCRONIZACIÓN SUPABASE ====================
+    const SESSION_KEY = 'barber_club_session_v1';
+    let session = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+    let clients = [];
+    let logs = [];
+    let selectedClientId = null;
     let pairingPrimaryId = null;
     let pendingNewClientRegistration = false;
 
-    function loadState() {
-      try {
-        const saved = localStorage.getItem(STORAGE_KEY);
-        if (saved) return JSON.parse(saved);
-      } catch (e) {}
-      return JSON.parse(JSON.stringify(defaultState));
-    }
-
-    function saveState() {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      updateBadges();
+    function saveSession() {
+      if (session) {
+        localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+      } else {
+        localStorage.removeItem(SESSION_KEY);
+      }
     }
 
     function normalizePhone(phoneStr) {
       return (phoneStr || '').replace(/\D/g, '');
     }
 
-    // ==================== LÓGICA DE LOGIN & SESIÓN ====================
+    function getDaysSince(isoDate) {
+      if (!isoDate) return 0;
+      const diff = Date.now() - new Date(isoDate).getTime();
+      return Math.max(0, Math.floor(diff / (1000 * 60 * 60 * 24)));
+    }
+
+    // ==================== CARGA DE DATOS DESDE SUPABASE ====================
+    async function fetchClientsFromDB() {
+      const { data, error } = await db
+        .from('clientes')
+        .select('*')
+        .order('id', { ascending: false });
+
+      if (error) {
+        console.error('Error cargando clientes:', error);
+        showWhatsAppToast('Error de Conexión', 'Supabase', 'No se pudo leer la tabla clientes. Revisa tus credenciales y columnas.');
+        return;
+      }
+
+      clients = (data || []).map(row => ({
+        id: row.id,
+        name: row.nombre || 'Cliente VIP',
+        phone: row.whatsapp || '',
+        stamps: Number(row.total_cortes || 0),
+        discount10Redeemed: Boolean(row.discount_10_used),
+        refCode: row.codigo_vip || `VIP-${row.id}`,
+        lastVisitISO: row.ultimo_corte,
+        daysSinceLastVisit: getDaysSince(row.ultimo_corte),
+        fadeAlertSent: Boolean(row.fade_alert_sent)
+      }));
+
+      if (!selectedClientId && clients.length > 0) {
+        selectedClientId = clients[0].id;
+      }
+    }
+
+    async function fetchLogsFromDB() {
+      const { data, error } = await db
+        .from('mensajes_auto')
+        .select('*')
+        .order('id', { ascending: false })
+        .limit(50);
+
+      if (error) {
+        console.error('Error cargando logs:', error);
+        return;
+      }
+
+      logs = (data || []).map(row => {
+        const d = new Date(row.created_at);
+        const timeStr = `${d.toLocaleDateString()} ${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
+        return {
+          id: row.id,
+          time: timeStr,
+          clientName: row.cliente_nombre,
+          phone: row.whatsapp,
+          trigger: row.disparador,
+          message: row.mensaje
+        };
+      });
+
+      const badge = document.getElementById('logs-badge');
+      if (badge) badge.textContent = logs.length;
+    }
+
+    async function refreshFromCloud() {
+      await Promise.all([fetchClientsFromDB(), fetchLogsFromDB()]);
+      renderAll();
+      showWhatsAppToast('Sincronizado', 'Nube al día', 'Datos actualizados desde Supabase.');
+    }
+
+    // ==================== LOGIN & ROLES ====================
     function switchLoginRole(role) {
       const tabClient = document.getElementById('login-tab-client');
       const tabBarber = document.getElementById('login-tab-barber');
@@ -816,33 +593,15 @@ function abrirTarjetaVIP(cliente) {
       lucide.createIcons();
     }
 
-    function renderQuickClientPills() {
-      const container = document.getElementById('quick-client-pills');
-      if (!container) return;
-      container.innerHTML = state.clients.slice(0, 4).map(c => `
-        <button type="button" onclick="quickLoginClient('${c.id}')" class="px-2.5 py-1 rounded-lg bg-barber-surface hover:bg-zinc-800 border border-barber-border text-[11px] text-zinc-300 transition flex items-center gap-1.5">
-          <span class="font-semibold text-barber-goldLight">${c.name.split(' ')[0]}</span>
-          <span class="text-zinc-500">(${c.phone})</span>
-        </button>
-      `).join('');
-    }
-
-    function quickLoginClient(clientId) {
-      const client = state.clients.find(c => c.id === clientId);
-      if (!client) return;
-      state.session = { role: 'client', clientId: client.id };
-      state.selectedClientId = client.id;
-      saveState();
-      applySessionView();
-    }
-
-    function handleClientLogin(e) {
+    async function handleClientLogin(e) {
       e.preventDefault();
       const rawPhone = document.getElementById('login-phone-input').value.trim();
       const cleanInput = normalizePhone(rawPhone);
       if (!cleanInput) return;
 
-      const existingClient = state.clients.find(c => {
+      await fetchClientsFromDB();
+
+      const existingClient = clients.find(c => {
         const storedClean = normalizePhone(c.phone);
         return storedClean === cleanInput || (cleanInput.length >= 7 && storedClean.endsWith(cleanInput.slice(-8)));
       });
@@ -850,10 +609,10 @@ function abrirTarjetaVIP(cliente) {
       if (existingClient) {
         pendingNewClientRegistration = false;
         document.getElementById('login-new-client-fields').classList.add('hidden');
-        state.session = { role: 'client', clientId: existingClient.id };
-        state.selectedClientId = existingClient.id;
-        saveState();
-        applySessionView();
+        session = { role: 'client', clientId: existingClient.id };
+        selectedClientId = existingClient.id;
+        saveSession();
+        await applySessionView();
         return;
       }
 
@@ -875,41 +634,49 @@ function abrirTarjetaVIP(cliente) {
       const refInput = document.getElementById('login-new-ref').value.trim().toUpperCase();
 
       const firstNameClean = name.split(' ')[0].toUpperCase().replace(/[^A-Z]/g, '') || 'CLUB';
-      const newCode = `${firstNameClean}-${Math.floor(10 + Math.random() * 89)}`;
-      const newId = 'c_' + Date.now();
+      const newCode = `${firstNameClean}-${Math.floor(1000 + Math.random() * 9000)}-VIP`;
 
-      const referrer = refInput ? state.clients.find(c => c.refCode === refInput) : null;
+      const { data: inserted, error } = await db
+        .from('clientes')
+        .insert([{
+          nombre: name,
+          whatsapp: rawPhone,
+          total_cortes: 1,
+          codigo_vip: newCode,
+          ultimo_corte: new Date().toISOString(),
+          discount_10_used: false,
+          fade_alert_sent: false
+        }])
+        .select()
+        .single();
 
-      const newClient = {
-        id: newId,
-        name,
-        phone: rawPhone,
-        stamps: 1, // Su primer corte de alta
-        discount10Redeemed: false,
-        refCode: newCode,
-        daysSinceLastVisit: 0,
-        fadeAlertSent: false
-      };
+      if (error) {
+        console.error(error);
+        alert('Error al registrar cliente en Supabase: ' + error.message);
+        return;
+      }
 
-      state.clients.unshift(newClient);
+      await db.from('historial_cortes').insert([{ cliente_id: inserted.id }]);
+      await fetchClientsFromDB();
 
-      if (referrer) {
-        // El amigo que lo trajo suma +1 corte
-        addStampsToClient(referrer.id, 1, 'referral', name.split(' ')[0]);
-        triggerAutomation(
-          newClient,
+      const newClientObj = clients.find(c => c.id === inserted.id);
+      const referrer = refInput ? clients.find(c => c.refCode === refInput && c.id !== inserted.id) : null;
+
+      if (referrer && newClientObj) {
+        await addStampsToClient(referrer.id, 1, 'referral', name.split(' ')[0]);
+        await triggerAutomation(
+          newClientObj,
           'Bienvenida con Código Amigo',
           `💈 ¡Bienvenido a BARBER CLUB, ${name.split(' ')[0]}! Activaste tu tarjeta (1/5) con el código de ${referrer.name.split(' ')[0]}, quien ya sumó +1 corte por invitarte.`
         );
-      } else {
-        triggerAutomation(
-          newClient,
+      } else if (newClientObj) {
+        await triggerAutomation(
+          newClientObj,
           'Tarjeta Digital Activada',
           `💈 ¡Bienvenido a BARBER CLUB, ${name.split(' ')[0]}! Tu tarjeta digital está activa (1/5). Al 3er corte tienes 10% OFF y al 5to corte GRATIS.`
         );
       }
 
-      // Resetear formulario login
       pendingNewClientRegistration = false;
       newFieldsDiv.classList.add('hidden');
       nameInput.required = false;
@@ -918,46 +685,45 @@ function abrirTarjetaVIP(cliente) {
       document.getElementById('login-phone-input').value = '';
       document.getElementById('btn-login-client').innerHTML = `<span>Entrar a mi Tarjeta</span><i data-lucide="arrow-right" class="w-4 h-4"></i>`;
 
-      state.session = { role: 'client', clientId: newId };
-      state.selectedClientId = newId;
-      saveState();
-      applySessionView();
+      session = { role: 'client', clientId: inserted.id };
+      selectedClientId = inserted.id;
+      saveSession();
+      await applySessionView();
     }
 
-    function handleBarberLogin(e) {
+    async function handleBarberLogin(e) {
       e.preventDefault();
       const pin = document.getElementById('login-barber-pin').value.trim();
       const errorMsg = document.getElementById('barber-pin-error');
 
-      if (pin === BARBER_PIN) {
+      if (pin === PIN_BARBERO) {
         errorMsg.classList.add('hidden');
         document.getElementById('login-barber-pin').value = '';
-        state.session = { role: 'barber' };
-        saveState();
-        applySessionView();
+        session = { role: 'barber' };
+        saveSession();
+        await applySessionView();
       } else {
         errorMsg.classList.remove('hidden');
       }
     }
 
     function logout() {
-      state.session = null;
+      session = null;
       pendingNewClientRegistration = false;
       document.getElementById('login-new-client-fields').classList.add('hidden');
       document.getElementById('login-phone-input').value = '';
       document.getElementById('btn-login-client').innerHTML = `<span>Entrar a mi Tarjeta</span><i data-lucide="arrow-right" class="w-4 h-4"></i>`;
-      saveState();
+      saveSession();
       applySessionView();
     }
 
-    function applySessionView() {
+    async function applySessionView() {
       const loginScreen = document.getElementById('login-screen');
       const appShell = document.getElementById('app-shell');
 
-      if (!state.session) {
+      if (!session) {
         loginScreen.classList.remove('hidden');
         appShell.classList.add('hidden');
-        renderQuickClientPills();
         lucide.createIcons();
         return;
       }
@@ -965,34 +731,39 @@ function abrirTarjetaVIP(cliente) {
       loginScreen.classList.add('hidden');
       appShell.classList.remove('hidden');
 
+      await Promise.all([fetchClientsFromDB(), fetchLogsFromDB()]);
+
       const barberNav = document.getElementById('barber-nav-tabs');
       const barberSwitcherBar = document.getElementById('barber-client-switcher-bar');
       const btnSim4Weeks = document.getElementById('btn-simulate-4weeks');
       const roleSubtitle = document.getElementById('header-role-subtitle');
 
-      if (state.session.role === 'client') {
+      if (session.role === 'client') {
+        const exists = clients.find(c => c.id === session.clientId);
+        if (!exists) {
+          logout();
+          return;
+        }
         barberNav.classList.add('hidden');
         barberSwitcherBar.classList.add('hidden');
         btnSim4Weeks.classList.add('hidden');
         roleSubtitle.textContent = 'Mi Tarjeta VIP';
-
-        state.selectedClientId = state.session.clientId;
+        selectedClientId = session.clientId;
         switchTab('client');
       } else {
         barberNav.classList.remove('hidden');
         barberSwitcherBar.classList.remove('hidden');
         btnSim4Weeks.classList.remove('hidden');
         roleSubtitle.textContent = 'Panel de Control Barbero';
-
         switchTab('barber');
       }
 
       lucide.createIcons();
     }
 
-    // ==================== NAVEGACIÓN ENTRE PESTAÑAS (BARBERO) ====================
+    // ==================== NAVEGACIÓN ENTRE PESTAÑAS ====================
     function switchTab(tab) {
-      if (state.session?.role === 'client' && tab !== 'client') {
+      if (session?.role === 'client' && tab !== 'client') {
         tab = 'client';
       }
 
@@ -1013,22 +784,17 @@ function abrirTarjetaVIP(cliente) {
       if (tab === 'logs') renderLogsView();
     }
 
-    // ==================== NOTIFICACIONES WHATSAPP & MOTOR DE REGLAS ====================
-    function triggerAutomation(client, triggerLabel, messageText) {
-      const now = new Date();
-      const timeStr = `Hoy, ${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+    // ==================== MOTOR DE AUTOMATIZACIONES EN SUPABASE ====================
+    async function triggerAutomation(client, triggerLabel, messageText) {
+      await db.from('mensajes_auto').insert([{
+        cliente_nombre: client.name,
+        whatsapp: client.phone,
+        disparador: triggerLabel,
+        mensaje: messageText
+      }]);
 
-      state.logs.unshift({
-        id: 'log_' + Date.now() + Math.random().toString(36).slice(2, 6),
-        time: timeStr,
-        clientName: client.name,
-        phone: client.phone,
-        trigger: triggerLabel,
-        message: messageText
-      });
-
-      saveState();
-      if (state.session?.role === 'barber' || state.session?.clientId === client.id) {
+      await fetchLogsFromDB();
+      if (session?.role === 'barber' || session?.clientId === client.id) {
         showWhatsAppToast(client.name, triggerLabel, messageText);
       }
     }
@@ -1062,116 +828,160 @@ function abrirTarjetaVIP(cliente) {
       }, 6500);
     }
 
-    function addStampsToClient(clientId, amount, reason = 'normal', invitedFriendName = '') {
-      const client = state.clients.find(c => c.id === clientId);
+    // ==================== ACCIONES DEL BARBERO EN SUPABASE ====================
+    async function addStampsToClient(clientId, amount, reason = 'normal', invitedFriendName = '') {
+      const client = clients.find(c => c.id === clientId);
       if (!client) return;
 
       const prevStamps = client.stamps;
-      client.stamps = Math.min(5, client.stamps + amount);
+      const newStamps = Math.min(5, prevStamps + amount);
+
+      const updates = { total_cortes: newStamps };
       if (reason === 'normal') {
-        client.daysSinceLastVisit = 0;
-        client.fadeAlertSent = false;
+        updates.ultimo_corte = new Date().toISOString();
+        updates.fade_alert_sent = false;
       }
+
+      const { error } = await db
+        .from('clientes')
+        .update(updates)
+        .eq('id', clientId);
+
+      if (error) {
+        alert('Error actualizando sellos: ' + error.message);
+        return;
+      }
+
+      if (reason === 'normal') {
+        await db.from('historial_cortes').insert([{ cliente_id: clientId }]);
+      }
+
+      await fetchClientsFromDB();
+      const updatedClient = clients.find(c => c.id === clientId) || client;
 
       if (reason === 'referral') {
         const friendMention = invitedFriendName ? ` porque ${invitedFriendName} se cortó con tu código` : ' por traer un amigo';
-        triggerAutomation(
-          client,
+        await triggerAutomation(
+          updatedClient,
           'Amigo Referido (+1 Corte)',
-          `🤝 ¡Sumaste +1 corte extra, ${client.name.split(' ')[0]}!${friendMention}. Ahora tienes ${client.stamps}/5 sellos en BARBER CLUB.`
+          `🤝 ¡Sumaste +1 corte extra, ${updatedClient.name.split(' ')[0]}!${friendMention}. Ahora tienes ${updatedClient.stamps}/5 sellos en BARBER CLUB.`
         );
       }
 
-      if (prevStamps < 2 && client.stamps === 2) {
-        triggerAutomation(
-          client,
+      if (prevStamps < 2 && updatedClient.stamps === 2) {
+        await triggerAutomation(
+          updatedClient,
           'Falta 1 para 10% OFF (2/5)',
-          `⚡ ¡${client.name.split(' ')[0]}! Te falta solo 1 sello para desbloquear tu 10% DE DESCUENTO en BARBER CLUB.`
+          `⚡ ¡${updatedClient.name.split(' ')[0]}! Te falta solo 1 sello para desbloquear tu 10% DE DESCUENTO en BARBER CLUB.`
         );
-      } else if (prevStamps < 3 && client.stamps === 3) {
-        triggerAutomation(
-          client,
+      } else if (prevStamps < 3 && updatedClient.stamps === 3) {
+        await triggerAutomation(
+          updatedClient,
           '10% OFF Desbloqueado (3/5)',
-          `✂️ ¡Crack ${client.name.split(' ')[0]}! Llegaste a 3 sellos y desbloqueaste un 10% DE DESCUENTO para tu próximo corte (y sigues sumando hacia el corte gratis al 5to).`
+          `✂️ ¡Crack ${updatedClient.name.split(' ')[0]}! Llegaste a 3 sellos y desbloqueaste un 10% DE DESCUENTO para tu próximo corte (y sigues sumando hacia el corte gratis al 5to).`
         );
-      } else if (prevStamps < 4 && client.stamps === 4) {
-        const extraDiscountNote = !client.discount10Redeemed ? ' (además aún tienes tu 10% OFF disponible)' : '';
-        triggerAutomation(
-          client,
+      } else if (prevStamps < 4 && updatedClient.stamps === 4) {
+        const extraNote = !updatedClient.discount10Redeemed ? ' (además aún tienes tu 10% OFF disponible)' : '';
+        await triggerAutomation(
+          updatedClient,
           'Falta 1 para Corte Gratis (4/5)',
-          `🔥 ¡Te falta 1 sello para tu corte GRATIS, ${client.name.split(' ')[0]}!${extraDiscountNote} Ven a completar tu tarjeta.`
+          `🔥 ¡Te falta 1 sello para tu corte GRATIS, ${updatedClient.name.split(' ')[0]}!${extraNote} Ven a completar tu tarjeta.`
         );
-      } else if (prevStamps < 5 && client.stamps === 5) {
-        triggerAutomation(
-          client,
+      } else if (prevStamps < 5 && updatedClient.stamps === 5) {
+        await triggerAutomation(
+          updatedClient,
           'Corte Gratis Listo (5/5)',
-          `👑 ¡Tarjeta completa (5/5), ${client.name.split(' ')[0]}! Tu próximo corte en BARBER CLUB es 100% GRATIS.`
+          `👑 ¡Tarjeta completa (5/5), ${updatedClient.name.split(' ')[0]}! Tu próximo corte en BARBER CLUB es 100% GRATIS.`
         );
       }
 
-      saveState();
       renderAll();
     }
 
-    function redeemDiscount10(clientId) {
-      const client = state.clients.find(c => c.id === clientId);
+    async function redeemDiscount10(clientId) {
+      const client = clients.find(c => c.id === clientId);
       if (!client || client.stamps < 3 || client.discount10Redeemed) return;
 
-      client.discount10Redeemed = true;
-      triggerAutomation(
+      const { error } = await db
+        .from('clientes')
+        .update({ discount_10_used: true })
+        .eq('id', clientId);
+
+      if (error) {
+        alert('Error aplicando descuento: ' + error.message);
+        return;
+      }
+
+      await fetchClientsFromDB();
+      await triggerAutomation(
         client,
         '10% OFF Aplicado',
         `💸 ¡10% de descuento aplicado hoy, ${client.name.split(' ')[0]}! Conservas tus ${client.stamps}/5 sellos para llegar a tu corte GRATIS.`
       );
-      saveState();
       renderAll();
     }
 
-    function redeemFreeCut(clientId) {
-      const client = state.clients.find(c => c.id === clientId);
+    async function redeemFreeCut(clientId) {
+      const client = clients.find(c => c.id === clientId);
       if (!client || client.stamps < 5) return;
 
-      client.stamps = 0;
-      client.discount10Redeemed = false;
-      client.daysSinceLastVisit = 0;
-      client.fadeAlertSent = false;
+      const { error } = await db
+        .from('clientes')
+        .update({
+          total_cortes: 0,
+          discount_10_used: false,
+          ultimo_corte: new Date().toISOString(),
+          fade_alert_sent: false
+        })
+        .eq('id', clientId);
 
-      triggerAutomation(
+      if (error) {
+        alert('Error al canjear corte gratis: ' + error.message);
+        return;
+      }
+
+      await fetchClientsFromDB();
+      await triggerAutomation(
         client,
         'Corte Gratis Canjeado',
         `✂️ ¡Disfruta tu corte GRATIS, ${client.name.split(' ')[0]}! Tu tarjeta VIP se reinició (0/5) para empezar una nueva ronda.`
       );
-
-      saveState();
       renderAll();
     }
 
-    function deleteClient(clientId) {
-      const client = state.clients.find(c => c.id === clientId);
+    async function deleteClient(clientId) {
+      const client = clients.find(c => c.id === clientId);
       if (!client) return;
 
-      const confirmed = confirm(`¿Seguro que deseas eliminar a "${client.name}" (${client.phone}) y toda su tarjeta de sellos?`);
-      if (!confirmed) return;
+      if (!confirm(`¿Seguro que deseas eliminar a "${client.name}" (${client.phone}) de la base de datos?`)) return;
 
-      state.clients = state.clients.filter(c => c.id !== clientId);
-      if (state.selectedClientId === clientId) {
-        state.selectedClientId = state.clients[0]?.id || null;
+      const { error } = await db
+        .from('clientes')
+        .delete()
+        .eq('id', clientId);
+
+      if (error) {
+        alert('Error eliminando cliente: ' + error.message);
+        return;
       }
 
-      saveState();
+      await fetchClientsFromDB();
+      if (selectedClientId === clientId) {
+        selectedClientId = clients[0]?.id || null;
+      }
       renderAll();
-      showWhatsAppToast('Cliente Eliminado', 'Gestión Barbero', `Se eliminó la ficha de ${client.name} del sistema.`);
+      showWhatsAppToast('Cliente Eliminado', 'Supabase', `Se eliminó la ficha de ${client.name}.`);
     }
 
     // ==================== RENDER VISTA CLIENTE ====================
     function renderClientView() {
-      const activeClientId = state.session?.role === 'client' ? state.session.clientId : state.selectedClientId;
-      const client = state.clients.find(c => c.id === activeClientId) || state.clients[0];
+      const activeClientId = session?.role === 'client' ? session.clientId : selectedClientId;
+      const client = clients.find(c => c.id === activeClientId) || clients[0];
 
-      if (state.session?.role === 'barber') {
+      if (session?.role === 'barber') {
         const selector = document.getElementById('client-selector');
-        selector.innerHTML = state.clients.length > 0
-          ? state.clients.map(c => `<option value="${c.id}" ${c.id === client?.id ? 'selected' : ''}>${c.name} (${c.stamps}/5)</option>`).join('')
+        selector.innerHTML = clients.length > 0
+          ? clients.map(c => `<option value="${c.id}" ${c.id === client?.id ? 'selected' : ''}>${c.name} (${c.stamps}/5)</option>`).join('')
           : `<option value="">Sin clientes</option>`;
       }
 
@@ -1186,7 +996,6 @@ function abrirTarjetaVIP(cliente) {
         <span>${client.daysSinceLastVisit === 0 ? 'Hoy mismo' : `Hace ${client.daysSinceLastVisit} días`}</span>
       `;
 
-      // Renderizar 5 sellos con hitos en el 3 (10% OFF) y en el 5 (GRATIS)
       const grid = document.getElementById('stamps-grid');
       let stampsHTML = '';
       for (let i = 1; i <= 5; i++) {
@@ -1228,7 +1037,6 @@ function abrirTarjetaVIP(cliente) {
       }
       grid.innerHTML = stampsHTML;
 
-      // Banner de estado inferior
       const banner = document.getElementById('card-status-banner');
       if (client.stamps >= 5) {
         banner.className = 'rounded-xl p-3.5 flex items-center justify-between gap-3 bg-barber-gold/15 border border-barber-gold pulse-gold';
@@ -1313,63 +1121,64 @@ function abrirTarjetaVIP(cliente) {
     }
 
     function selectClient(id) {
-      state.selectedClientId = id;
-      saveState();
+      selectedClientId = Number(id);
       renderClientView();
     }
 
     function copyReferralCode() {
-      const activeClientId = state.session?.role === 'client' ? state.session.clientId : state.selectedClientId;
-      const client = state.clients.find(c => c.id === activeClientId);
+      const activeClientId = session?.role === 'client' ? session.clientId : selectedClientId;
+      const client = clients.find(c => c.id === activeClientId);
       if (!client) return;
       navigator.clipboard?.writeText(client.refCode);
       showWhatsAppToast(client.name, 'Código Copiado', `Copiaste tu código ${client.refCode}. Si un amigo se corta con tu código, sumas +1 corte extra.`);
     }
 
     function shareWhatsAppReferral() {
-      const activeClientId = state.session?.role === 'client' ? state.session.clientId : state.selectedClientId;
-      const client = state.clients.find(c => c.id === activeClientId);
+      const activeClientId = session?.role === 'client' ? session.clientId : selectedClientId;
+      const client = clients.find(c => c.id === activeClientId);
       if (!client) return;
       const text = encodeURIComponent(`¡Bro! Ven a cortarte a BARBER CLUB y usa mi código ${client.refCode}. ¡Al 3er corte tienes 10% OFF y al 5to corte GRATIS! 💈✂️`);
       window.open(`https://wa.me/?text=${text}`, '_blank');
     }
 
-    function simulateFourWeeks() {
-      if (state.session?.role !== 'barber') return;
-      const client = state.clients.find(c => c.id === state.selectedClientId);
+    async function simulateFourWeeks() {
+      if (session?.role !== 'barber') return;
+      const client = clients.find(c => c.id === selectedClientId);
       if (!client) return;
 
-      client.daysSinceLastVisit = 28;
-      client.fadeAlertSent = true;
+      const past28Days = new Date(Date.now() - 28 * 24 * 60 * 60 * 1000).toISOString();
+      await db
+        .from('clientes')
+        .update({ ultimo_corte: past28Days, fade_alert_sent: true })
+        .eq('id', client.id);
 
-      triggerAutomation(
+      await fetchClientsFromDB();
+      await triggerAutomation(
         client,
         '4 Semanas sin venir',
         `💈 ¿Repasamos ese fade, ${client.name.split(' ')[0]}? Ya pasaron 4 semanas desde tu último corte en BARBER CLUB. ¡Escríbenos y te guardamos silla!`
       );
-
-      saveState();
-      renderClientView();
+      renderAll();
     }
 
     // ==================== RENDER PANEL BARBERO ====================
     function renderBarberList() {
       const query = (document.getElementById('barber-search')?.value || '').toLowerCase().trim();
-      const filtered = state.clients.filter(c =>
+      const filtered = clients.filter(c =>
         c.name.toLowerCase().includes(query) ||
         c.phone.toLowerCase().includes(query) ||
         c.refCode.toLowerCase().includes(query)
       );
 
-      document.getElementById('stat-total-clients').textContent = state.clients.length;
-      const readyRewardsCount = state.clients.filter(c => c.stamps >= 5 || (c.stamps >= 3 && !c.discount10Redeemed)).length;
+      document.getElementById('stat-total-clients').textContent = clients.length;
+      const readyRewardsCount = clients.filter(c => c.stamps >= 5 || (c.stamps >= 3 && !c.discount10Redeemed)).length;
       document.getElementById('stat-ready-free').textContent = readyRewardsCount;
-      document.getElementById('stat-overdue').textContent = state.clients.filter(c => c.daysSinceLastVisit >= 28).length;
-      document.getElementById('stat-total-stamps').textContent = state.clients.reduce((acc, c) => acc + c.stamps, 0);
+      document.getElementById('stat-overdue').textContent = clients.filter(c => c.daysSinceLastVisit >= 28).length;
+      document.getElementById('stat-total-stamps').textContent = clients.reduce((acc, c) => acc + c.stamps, 0);
 
       const container = document.getElementById('barber-clients-list');
       if (filtered.length === 0) {
-        container.innerHTML = `<div class="col-span-full text-center py-10 text-xs text-zinc-500">No se encontraron clientes con ese criterio.</div>`;
+        container.innerHTML = `<div class="col-span-full text-center py-10 text-xs text-zinc-500">No hay clientes registrados aún. Usa "Alta Cliente" para agregar el primero.</div>`;
         return;
       }
 
@@ -1385,7 +1194,7 @@ function abrirTarjetaVIP(cliente) {
         let actionButtonsHTML = '';
         if (c.stamps >= 5) {
           actionButtonsHTML = `
-            <button onclick="redeemFreeCut('${c.id}')" class="w-full py-2.5 px-3 rounded-xl gold-gradient text-black text-xs font-extrabold flex items-center justify-center gap-1.5 shadow hover:opacity-95 transition">
+            <button onclick="redeemFreeCut(${c.id})" class="w-full py-2.5 px-3 rounded-xl gold-gradient text-black text-xs font-extrabold flex items-center justify-center gap-1.5 shadow hover:opacity-95 transition">
               <i data-lucide="gift" class="w-4 h-4"></i>
               <span>Canjear Corte GRATIS (5/5)</span>
             </button>
@@ -1394,17 +1203,17 @@ function abrirTarjetaVIP(cliente) {
           actionButtonsHTML = `
             <div class="flex flex-col gap-2">
               ${canRedeem10 ? `
-                <button onclick="redeemDiscount10('${c.id}')" class="w-full py-2 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-xs font-bold text-emerald-300 flex items-center justify-center gap-1.5 transition">
+                <button onclick="redeemDiscount10(${c.id})" class="w-full py-2 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-xs font-bold text-emerald-300 flex items-center justify-center gap-1.5 transition">
                   <i data-lucide="badge-percent" class="w-3.5 h-3.5"></i>
                   <span>Aplicar 10% OFF (Conserva sellos)</span>
                 </button>
               ` : ''}
               <div class="grid grid-cols-2 gap-2">
-                <button onclick="addStampsToClient('${c.id}', 1, 'normal')" class="py-2 px-3 rounded-xl bg-barber-surface hover:bg-zinc-800 border border-barber-border text-xs font-semibold text-white flex items-center justify-center gap-1.5 transition">
+                <button onclick="addStampsToClient(${c.id}, 1, 'normal')" class="py-2 px-3 rounded-xl bg-barber-surface hover:bg-zinc-800 border border-barber-border text-xs font-semibold text-white flex items-center justify-center gap-1.5 transition">
                   <i data-lucide="plus" class="w-3.5 h-3.5 text-barber-gold"></i>
                   <span>+1 Sello</span>
                 </button>
-                <button onclick="openReferralPairModal('${c.id}')" class="py-2 px-3 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-xs font-semibold text-emerald-400 flex items-center justify-center gap-1.5 transition">
+                <button onclick="openReferralPairModal(${c.id})" class="py-2 px-3 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-xs font-semibold text-emerald-400 flex items-center justify-center gap-1.5 transition">
                   <i data-lucide="users" class="w-3.5 h-3.5"></i>
                   <span>+1 a Amigo</span>
                 </button>
@@ -1430,7 +1239,7 @@ function abrirTarjetaVIP(cliente) {
               </div>
 
               <div class="flex flex-col items-end gap-1.5">
-                <button onclick="deleteClient('${c.id}')" title="Eliminar cliente" class="p-1.5 rounded-lg bg-barber-surface hover:bg-rose-500/20 border border-barber-border hover:border-rose-500/40 text-zinc-400 hover:text-rose-400 transition">
+                <button onclick="deleteClient(${c.id})" title="Eliminar cliente" class="p-1.5 rounded-lg bg-barber-surface hover:bg-rose-500/20 border border-barber-border hover:border-rose-500/40 text-zinc-400 hover:text-rose-400 transition">
                   <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                 </button>
                 ${isOverdue 
@@ -1448,24 +1257,24 @@ function abrirTarjetaVIP(cliente) {
       lucide.createIcons();
     }
 
-    function runRetentionSweep() {
+    async function runRetentionSweep() {
       let triggeredCount = 0;
-      state.clients.forEach(c => {
+      for (const c of clients) {
         if (c.daysSinceLastVisit >= 28 && !c.fadeAlertSent) {
-          c.fadeAlertSent = true;
           triggeredCount++;
-          triggerAutomation(
+          await db.from('clientes').update({ fade_alert_sent: true }).eq('id', c.id);
+          await triggerAutomation(
             c,
             'Revisión 4 Semanas',
             `💈 ¿Repasamos ese fade, ${c.name.split(' ')[0]}? Llevas ${c.daysSinceLastVisit} días desde tu último corte. ¡Te esperamos en BARBER CLUB!`
           );
         }
-      });
+      }
 
       if (triggeredCount === 0) {
         showWhatsAppToast('Sistema al día', 'Revisión 28 días', 'Todos los clientes con más de 4 semanas ya fueron notificados.');
       }
-      saveState();
+      await fetchClientsFromDB();
       renderBarberList();
     }
 
@@ -1481,7 +1290,7 @@ function abrirTarjetaVIP(cliente) {
       document.getElementById('new-ref-code').value = '';
     }
 
-    function handleCreateClient(e) {
+    async function handleCreateClient(e) {
       e.preventDefault();
       const name = document.getElementById('new-name').value.trim();
       const phone = document.getElementById('new-phone').value.trim();
@@ -1490,53 +1299,65 @@ function abrirTarjetaVIP(cliente) {
       if (!name || !phone) return;
 
       const firstNameClean = name.split(' ')[0].toUpperCase().replace(/[^A-Z]/g, '') || 'CLUB';
-      const newCode = `${firstNameClean}-${Math.floor(10 + Math.random() * 89)}`;
-      const newId = 'c_' + Date.now();
+      const newCode = `${firstNameClean}-${Math.floor(1000 + Math.random() * 9000)}-VIP`;
 
-      const referrer = refInput ? state.clients.find(c => c.refCode === refInput) : null;
+      const { data: inserted, error } = await db
+        .from('clientes')
+        .insert([{
+          nombre: name,
+          whatsapp: phone,
+          total_cortes: 1,
+          codigo_vip: newCode,
+          ultimo_corte: new Date().toISOString(),
+          discount_10_used: false,
+          fade_alert_sent: false
+        }])
+        .select()
+        .single();
 
-      const newClient = {
-        id: newId,
-        name,
-        phone,
-        stamps: 1, // Su 1er corte de hoy
-        discount10Redeemed: false,
-        refCode: newCode,
-        daysSinceLastVisit: 0,
-        fadeAlertSent: false
-      };
+      if (error) {
+        alert('Error creando cliente: ' + error.message);
+        return;
+      }
 
-      state.clients.unshift(newClient);
-      state.selectedClientId = newId;
+      await db.from('historial_cortes').insert([{ cliente_id: inserted.id }]);
+      await fetchClientsFromDB();
+      selectedClientId = inserted.id;
 
-      if (referrer) {
-        // El amigo que lo trajo suma +1 corte
-        addStampsToClient(referrer.id, 1, 'referral', name.split(' ')[0]);
-        triggerAutomation(
-          newClient,
+      const newClientObj = clients.find(c => c.id === inserted.id);
+      const referrer = refInput ? clients.find(c => c.refCode === refInput && c.id !== inserted.id) : null;
+
+      if (referrer && newClientObj) {
+        await addStampsToClient(referrer.id, 1, 'referral', name.split(' ')[0]);
+        await triggerAutomation(
+          newClientObj,
           'Bienvenida con Código Amigo',
           `💈 ¡Bienvenido a BARBER CLUB, ${name.split(' ')[0]}! Sumaste tu 1er sello (1/5) y ${referrer.name.split(' ')[0]} ganó +1 corte por invitarte.`
         );
-      } else {
-        triggerAutomation(
-          newClient,
+      } else if (newClientObj) {
+        await triggerAutomation(
+          newClientObj,
           'Tarjeta Digital Activada',
           `💈 ¡Bienvenido a BARBER CLUB, ${name.split(' ')[0]}! Ya sumaste tu 1er sello (1/5). Al 3er corte tienes 10% OFF y al 5to corte GRATIS.`
         );
       }
 
-      saveState();
       closeNewClientModal();
       renderAll();
     }
 
     function openReferralPairModal(primaryClientId) {
       pairingPrimaryId = primaryClientId;
-      const primary = state.clients.find(c => c.id === primaryClientId);
+      const primary = clients.find(c => c.id === primaryClientId);
       if (!primary) return;
 
+      const others = clients.filter(c => c.id !== primaryClientId);
+      if (others.length === 0) {
+        alert('Necesitas tener al menos otro cliente registrado para asignar el punto de referido.');
+        return;
+      }
+
       document.getElementById('pair-primary-name').textContent = primary.name;
-      const others = state.clients.filter(c => c.id !== primaryClientId);
       const select = document.getElementById('pair-friend-select');
       select.innerHTML = others.map(c => `<option value="${c.id}">${c.name} (${c.stamps}/5 sellos)</option>`).join('');
 
@@ -1548,13 +1369,13 @@ function abrirTarjetaVIP(cliente) {
       document.getElementById('modal-referral-pair').classList.add('hidden');
     }
 
-    function confirmReferralPair() {
-      const friendId = document.getElementById('pair-friend-select').value;
+    async function confirmReferralPair() {
+      const friendId = Number(document.getElementById('pair-friend-select').value);
       if (!pairingPrimaryId || !friendId) return;
 
-      const newClient = state.clients.find(c => c.id === pairingPrimaryId);
-      addStampsToClient(pairingPrimaryId, 1, 'normal');
-      addStampsToClient(friendId, 1, 'referral', newClient ? newClient.name.split(' ')[0] : '');
+      const newClient = clients.find(c => c.id === pairingPrimaryId);
+      await addStampsToClient(pairingPrimaryId, 1, 'normal');
+      await addStampsToClient(friendId, 1, 'referral', newClient ? newClient.name.split(' ')[0] : '');
 
       closeReferralPairModal();
     }
@@ -1562,12 +1383,12 @@ function abrirTarjetaVIP(cliente) {
     // ==================== RENDER LOGS ====================
     function renderLogsView() {
       const container = document.getElementById('automation-logs-list');
-      if (state.logs.length === 0) {
+      if (logs.length === 0) {
         container.innerHTML = `<div class="bg-barber-card border border-barber-border rounded-2xl p-8 text-center text-xs text-zinc-500">No hay mensajes automáticos registrados aún.</div>`;
         return;
       }
 
-      container.innerHTML = state.logs.map(log => `
+      container.innerHTML = logs.map(log => `
         <div class="bg-barber-card border border-barber-border rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div class="space-y-1.5">
             <div class="flex items-center gap-2 flex-wrap">
@@ -1582,26 +1403,19 @@ function abrirTarjetaVIP(cliente) {
       `).join('');
     }
 
-    function clearLogs() {
-      state.logs = [];
-      saveState();
+    async function clearLogs() {
+      await db.from('mensajes_auto').delete().neq('id', 0);
+      await fetchLogsFromDB();
       renderLogsView();
     }
 
-    function updateBadges() {
-      const badge = document.getElementById('logs-badge');
-      if (badge) badge.textContent = state.logs.length;
-    }
-
     function renderAll() {
-      updateBadges();
       renderClientView();
       renderBarberList();
       renderLogsView();
     }
 
-    // Inicializar aplicación evaluando la sesión guardada
-    updateBadges();
+    // Inicializar aplicación
     applySessionView();
   </script>
 </body>
