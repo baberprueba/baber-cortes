@@ -1,0 +1,1608 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BARBER CLUB — Tarjeta Digital & Retención VIP</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script>
+    // ==========================================
+// 1. CONEXIÓN CON TU BASE DE DATOS SUPABASE
+// ==========================================
+// PEGÁ ACÁ TUS CREDENCIALES REALES (Las que sacaste de Project Settings -> API)
+const SUPABASE_URL = "https://supabase.co"; 
+const SUPABASE_KEY = "sb_publishable_tu_clave_publicable_aca"; 
+
+const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+// Variables de estado del sistema
+let clienteActual = null;
+const PIN_BARBERO = "1234";
+
+// ==========================================
+// 2. LÓGICA DE LOGIN Y ALTA DE CLIENTES VIP
+// ==========================================
+async function ingresarCliente() {
+    // Capturamos los campos idénticos a tu diseño
+    const inputWhatsapp = document.getElementById("input-whatsapp").value.trim();
+    const seccionNombreNuevo = document.getElementById("seccion-nombre-nuevo");
+    const inputNombre = document.getElementById("input-nombre-completo")?.value.trim();
+    const inputCodigoInvitacion = document.getElementById("input-codigo-vip")?.value.trim();
+
+    if (!inputWhatsapp) {
+        alert("Por favor, ingresa tu número de teléfono / WhatsApp.");
+        return;
+    }
+
+    try {
+        // Consultamos en tiempo real si el cliente existe en Supabase
+        const { data: cliente, error } = await db
+            .from('clientes')
+            .select('*')
+            .eq('whatsapp', inputWhatsapp)
+            .maybeSingle();
+
+        if (error) throw error;
+
+        if (cliente) {
+            // Caso A: El cliente ya existe, cargamos su tarjeta digital
+            clienteActual = cliente;
+            abrirTarjetaVIP(cliente);
+        } else {
+            // Caso B: El número no está registrado en la base de datos
+            if (!seccionNombreNuevo || seccionNombreNuevo.style.display === "none" || seccionNombreNuevo.style.display === "") {
+                if (seccionNombreNuevo) seccionNombreNuevo.style.display = "block";
+                alert("¡Número nuevo! Completa tu nombre para activar tu tarjeta VIP ahora mismo.");
+            } else if (inputNombre) {
+                // Generamos un código único usando su primer nombre en mayúsculas
+                const primerNombre = inputNombre.split(" ")[0].toUpperCase();
+                const codigoVipGenerado = `${primerNombre}-${Math.floor(1000 + Math.random() * 9000)}-VIP`;
+
+                // Insertamos el nuevo cliente en la tabla
+                const { data: nuevoCliente, error: errorInsert } = await db
+                    .from('clientes')
+                    .insert([{
+                        nombre: inputNombre,
+                        whatsapp: inputWhatsapp,
+                        total_cortes: 0,
+                        codigo_vip: codigoVipGenerado,
+                        ultimo_corte: new Date().toISOString()
+                    }])
+                    .select()
+                    .single();
+
+                if (errorInsert) throw errorInsert;
+
+                // Si se registró usando el código de un amigo, le sumamos +1 corte al amigo
+                if (inputCodigoInvitacion) {
+                    await procesarInvitacionAmigo(inputCodigoInvitacion);
+                }
+
+                clienteActual = nuevoCliente;
+                alert(`¡Tarjeta VIP Activada! Bienvenido, ${nuevoCliente.nombre}`);
+                if (seccionNombreNuevo) seccionNombreNuevo.style.display = "none";
+                abrirTarjetaVIP(nuevoCliente);
+            } else {
+                alert("Por favor, ingresa tu Nombre y Apellido para continuar.");
+            }
+        }
+    } catch (err) {
+        console.error(err);
+        alert("Hubo un error al conectar con Supabase.");
+    }
+}
+
+// Premiar al amigo que lo invitó aportándole +1 corte
+async function procesarInvitacionAmigo(codigo) {
+    try {
+        const { data: amigo, error } = await db
+            .from('clientes')
+            .select('*')
+            .eq('codigo_vip', codigo.trim().toUpperCase())
+            .maybeSingle();
+
+        if (amigo) {
+            const nuevosCortesAmigo = amigo.total_cortes + 1;
+            await db
+                .from('clientes')
+                .update({ total_cortes: nuevosCortesAmigo })
+                .eq('id', amigo.id);
+                
+            registrarDisparoMensaje(amigo.whatsapp, `¡Tu amigo se registró con tu código! Sumaste +1 corte extra en tu tarjeta.`);
+        }
+    } catch (e) {
+        console.error("No se pudo procesar el código de invitación", e);
+    }
+}
+
+// ==========================================
+// 3. SECCIÓN DEL BARBERO: SUMAR CORTES REALES
+// ==========================================
+async function sumarCorteDesdePanel() {
+    const pinIngresado = document.getElementById("input-pin-barbero").value;
+
+    if (pinIngresado !== PIN_BARBERO) {
+        alert("PIN incorrecto. Intenta nuevamente.");
+        return;
+    }
+
+    if (!clienteActual) {
+        alert("Primero debes buscar o seleccionar un cliente en la sección de ingreso.");
+        return;
+    }
+
+    try {
+        const nuevosCortes = clienteActual.total_cortes + 1;
+
+        // 1. Actualizamos el total de cortes en la tabla clientes
+        const { data: clienteActualizado, error: errorUpdate } = await db
+            .from('clientes')
+            .update({ 
+                total_cortes: nuevosCortes,
+                ultimo_corte: new Date().toISOString()
+            })
+            .eq('id', clienteActual.id)
+            .select()
+            .single();
+
+        if (errorUpdate) throw errorUpdate;
+
+        // 2. Insertamos la auditoría en el historial_cortes
+        await db
+            .from('historial_cortes')
+            .insert([{ cliente_id: clienteActual.id }]);
+
+        clienteActual = clienteActualizado;
+        
+        // Actualizamos los componentes visuales
+        abrirTarjetaVIP(clienteActual);
+        alert(`¡Corte registrado con éxito! ${clienteActual.nombre} ahora tiene ${clienteActual.total_cortes} cortes.`);
+
+        // 3. Evaluamos si el motor debe notificar un beneficio
+        evaluarMensajesPremios(clienteActual);
+
+    } catch (err) {
+        console.error(err);
+        alert("Error al intentar registrar el corte en la base de datos.");
+    }
+}
+
+// ==========================================
+// 4. MOTOR DE MENSAJES AUTOMÁTICOS
+// ==========================================
+function evaluarMensajesPremios(cliente) {
+    let mensaje = "";
+    if (cliente.total_cortes === 3) {
+        mensaje = `¡Felicidades ${cliente.nombre}! Llegaste a tu 3er corte. Tenés un 10% OFF disponible para usar cuando quieras.`;
+    } else if (cliente.total_cortes === 5) {
+        mensaje = `¡Espectacular ${cliente.nombre}! Completaste tu tarjeta VIP. ¡TU PRÓXIMO CORTE ES TOTALMENTE GRATIS! 🎁`;
+    }
+
+    if (mensaje) {
+        registrarDisparoMensaje(cliente.whatsapp, mensaje);
+    }
+}
+
+// Imprime los logs en tiempo real en tu recuadro negro de logs del HTML
+function registrarDisparoMensaje(whatsapp, texto) {
+    console.log(`[WhatsApp automático enviado a ${whatsapp}]: ${texto}`);
+    
+    const contenedorLogs = document.getElementById("historial-mensajes-container");
+    if (contenedorLogs) {
+        if (contenedorLogs.innerText.includes("Ningún mensaje disparado")) {
+            contenedorLogs.innerHTML = "";
+        }
+        const itemLog = document.createElement("div");
+        itemLog.style.marginBottom = "8px";
+        itemLog.style.borderBottom = "1px solid #111";
+        itemLog.style.paddingBottom = "4px";
+        itemLog.innerHTML = `[${new Date().toLocaleTimeString()}] <strong>Aviso enviado a ${whatsapp}:</strong> ${texto}`;
+        contenedorLogs.prepend(itemLog);
+    }
+}
+
+// Simular el recordatorio de Fade de las 4 semanas
+function simularPasoTiempoFade() {
+    if (!clienteActual) {
+        alert("Selecciona o busca un cliente primero para simular las 4 semanas.");
+        return;
+    }
+    const mensajeFade = `¡Hola ${clienteActual.nombre}! Ya pasaron 28 días desde tu último corte y el degradado va perdiendo forma. ¡Te esperamos esta semana en BARBER CLUB para recuperar el estilo! ⚡`;
+    registrarDisparoMensaje(clienteActual.whatsapp, mensajeFade);
+}
+
+// ==========================================
+// 5. ACTUALIZACIÓN DINÁMICA DE LA INTERFAZ
+// ==========================================
+function abrirTarjetaVIP(cliente) {
+    // Seteamos las etiquetas de texto con los valores reales traídos de Supabase
+    document.getElementById("txt-nombre-vip").innerText = cliente.nombre;
+    document.getElementById("txt-telefono-vip").innerText = cliente.whatsapp;
+    document.getElementById("txt-progreso-vip").innerText = `Progreso ${cliente.total_cortes} / 5`;
+    document.getElementById("txt-codigo-invitacion").innerText = cliente.codigo_vip;
+
+    // Pintar o vaciar los 5 slots de sellos según el progreso real del cliente
+    for (let i = 1; i <= 5; i++) {
+        const slotSello = document.getElementById(`sello-${i}`);
+        if (slotSello) {
+            if (i <= cliente.total_cortes) {
+                slotSello.classList.add("activo"); // Aplica tu estilo dorado/activo
+                slotSello.style.backgroundColor = "#d4af37";
+                slotSello.style.color = "#000";
+            } else {
+                slotSello.classList.remove("activo");
+                slotSello.style.backgroundColor = "transparent";
+                slotSello.style.color = "#262626";
+            }
+        }
+    }
+}
+
+  </script>
+  <style>
+    body {
+      background-color: #09090B;
+      color: #F4F4F5;
+      background-image: 
+        radial-gradient(circle at 15% 15%, rgba(212, 175, 55, 0.06) 0%, transparent 45%),
+        radial-gradient(circle at 85% 85%, rgba(212, 175, 55, 0.05) 0%, transparent 45%);
+    }
+    .gold-gradient {
+      background: linear-gradient(135deg, #D4AF37 0%, #F3D06B 50%, #B59224 100%);
+    }
+    .gold-text-gradient {
+      background: linear-gradient(135deg, #F3D06B 0%, #D4AF37 60%, #B59224 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .card-metallic {
+      background: linear-gradient(145deg, #18181D 0%, #0E0E11 100%);
+      box-shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.8), inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
+    }
+    .stamp-active {
+      background: radial-gradient(circle at 30% 30%, #F3D06B, #D4AF37);
+      box-shadow: 0 0 20px rgba(212, 175, 55, 0.35);
+    }
+    .stamp-active-emerald {
+      background: radial-gradient(circle at 30% 30%, #34D399, #10B981);
+      box-shadow: 0 0 20px rgba(16, 185, 129, 0.35);
+    }
+    @keyframes pulseGold {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(212, 175, 55, 0.4); }
+      50% { box-shadow: 0 0 0 8px rgba(212, 175, 55, 0); }
+    }
+    .pulse-gold {
+      animation: pulseGold 2.5s infinite;
+    }
+    @keyframes slideInRight {
+      from { transform: translateX(110%); opacity: 0; }
+      to { transform: translateX(0); opacity: 1; }
+    }
+    .toast-enter {
+      animation: slideInRight 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased selection:bg-barber-gold selection:text-black">
+
+  <!-- Contenedor de Notificaciones WhatsApp en Vivo -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-3 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- ==================== PANTALLA DE LOGIN ==================== -->
+  <section id="login-screen" class="flex-1 flex items-center justify-center p-4">
+    <div class="w-full max-w-md space-y-6">
+      <!-- Logo -->
+      <div class="text-center space-y-2">
+        <div class="w-14 h-14 rounded-2xl gold-gradient flex items-center justify-center text-black shadow-xl mx-auto">
+          <i data-lucide="scissors" class="w-7 h-7 stroke-[2.5]"></i>
+        </div>
+        <h1 class="font-display font-bold text-2xl tracking-wider gold-text-gradient">BARBER CLUB</h1>
+        
+      </div>
+
+      <!-- Card de Acceso -->
+      <div class="card-metallic border border-barber-border rounded-3xl p-6 sm:p-7 space-y-5">
+        <!-- Switch Rol: Cliente vs Barbero -->
+        <div class="grid grid-cols-2 bg-barber-bg p-1 rounded-xl border border-barber-border">
+          <button type="button" id="login-tab-client" onclick="switchLoginRole('client')" class="py-2.5 rounded-lg text-xs font-bold transition-all bg-barber-surface text-barber-goldLight border border-barber-gold/30 shadow flex items-center justify-center gap-2">
+            <i data-lucide="smartphone" class="w-4 h-4"></i>
+            <span>Soy Cliente</span>
+          </button>
+          <button type="button" id="login-tab-barber" onclick="switchLoginRole('barber')" class="py-2.5 rounded-lg text-xs font-bold transition-all text-zinc-400 hover:text-zinc-200 flex items-center justify-center gap-2">
+            <i data-lucide="shield-check" class="w-4 h-4"></i>
+            <span>Soy Barbero</span>
+          </button>
+        </div>
+
+        <!-- Formulario Login Cliente -->
+        <form id="form-login-client" onsubmit="handleClientLogin(event)" class="space-y-4">
+          <div>
+            <label class="block text-xs font-semibold text-zinc-300 mb-1.5">Tu número de teléfono / WhatsApp</label>
+            <div class="relative">
+              <i data-lucide="phone" class="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+              <input type="tel" id="login-phone-input" required placeholder="Ej: 351 482-1904" class="w-full bg-barber-surface border border-barber-border rounded-xl pl-10 pr-4 py-3 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-barber-gold">
+            </div>
+            <p class="text-[11px] text-zinc-500 mt-1.5">Ingresa tu número para ver tus sellos, tu 10% OFF y tu corte gratis.</p>
+          </div>
+
+          <!-- Campos extra si el número es nuevo -->
+          <div id="login-new-client-fields" class="hidden space-y-3 pt-2 border-t border-barber-border">
+            <div class="bg-barber-gold/10 border border-barber-gold/25 rounded-xl p-3 text-xs text-barber-goldLight flex items-center gap-2">
+              <i data-lucide="sparkles" class="w-4 h-4 shrink-0"></i>
+              <span>¡Número nuevo! Completa tu nombre para activar tu tarjeta VIP ahora mismo.</span>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-zinc-300 mb-1">Tu Nombre y Apellido *</label>
+              <input type="text" id="login-new-name" placeholder="Ej: Lucas Fernández" class="w-full bg-barber-surface border border-barber-border rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-barber-gold">
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-emerald-400 mb-1">¿Te invitó un amigo? Código VIP (Opcional)</label>
+              <input type="text" id="login-new-ref" placeholder="Ej: MATEO-VIP" class="w-full bg-barber-surface border border-barber-border rounded-xl px-3.5 py-2.5 text-xs text-white uppercase placeholder:normal-case focus:outline-none focus:border-emerald-500">
+              <p class="text-[11px] text-zinc-400 mt-1">Al ingresar su código, tu amigo suma <strong class="text-emerald-300">+1 corte</strong> en su tarjeta.</p>
+            </div>
+          </div>
+
+          <button type="submit" id="btn-login-client" class="w-full py-3 px-4 rounded-xl gold-gradient text-black text-xs font-extrabold uppercase tracking-wider shadow-lg hover:opacity-95 transition flex items-center justify-center gap-2">
+            <span>Entrar a mi Tarjeta</span>
+            <i data-lucide="arrow-right" class="w-4 h-4"></i>
+          </button>
+
+          <!-- Accesos rápidos de prueba para clientes -->
+          <div class="pt-3 border-t border-barber-border/70">
+            <span class="text-[10px] uppercase tracking-wider text-zinc-500 block mb-2">Prueba rápida con clientes existentes:</span>
+            <div id="quick-client-pills" class="flex flex-wrap gap-1.5">
+              <!-- Se llena por JS -->
+            </div>
+          </div>
+        </form>
+
+        <!-- Formulario Login Barbero -->
+        <form id="form-login-barber" onsubmit="handleBarberLogin(event)" class="hidden space-y-4">
+          <div>
+            <label class="block text-xs font-semibold text-zinc-300 mb-1.5">PIN de Acceso del Barbero</label>
+            <div class="relative">
+              <i data-lucide="lock" class="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+              <input type="password" id="login-barber-pin" inputmode="numeric" maxlength="6" required placeholder="••••" class="w-full bg-barber-surface border border-barber-border rounded-xl pl-10 pr-4 py-3 text-sm text-white tracking-widest placeholder-zinc-500 focus:outline-none focus:border-barber-gold">
+            </div>
+            <p id="barber-pin-error" class="hidden text-xs text-rose-400 mt-1.5">PIN incorrecto. Intenta nuevamente.</p>
+            <p class="text-[11px] text-zinc-500 mt-1.5">PIN de demostración: <strong class="text-zinc-300">1234</strong></p>
+          </div>
+
+          <button type="submit" class="w-full py-3 px-4 rounded-xl gold-gradient text-black text-xs font-extrabold uppercase tracking-wider shadow-lg hover:opacity-95 transition flex items-center justify-center gap-2">
+            <span>Abrir Panel Completo</span>
+            <i data-lucide="layout-dashboard" class="w-4 h-4"></i>
+          </button>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== APLICACIÓN PRINCIPAL (OCULTA HASTA LOGIN) ==================== -->
+  <div id="app-shell" class="hidden flex-1 flex flex-col">
+
+    <!-- Header & Navegación -->
+    <header class="sticky top-0 z-40 backdrop-blur-md bg-barber-bg/85 border-b border-barber-border">
+      <div class="max-w-5xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl gold-gradient flex items-center justify-center text-black shadow-lg">
+            <i data-lucide="scissors" class="w-5 h-5 stroke-[2.5]"></i>
+          </div>
+          <div>
+            <h1 class="font-display font-bold text-lg tracking-wider gold-text-gradient leading-none">BARBER CLUB</h1>
+            <p id="header-role-subtitle" class="text-[11px] text-zinc-400 tracking-widest uppercase mt-0.5">Mi Tarjeta VIP</p>
+          </div>
+        </div>
+
+        <!-- Selector de Vista (SOLO VISIBLE PARA BARBERO) -->
+        <nav id="barber-nav-tabs" class="hidden flex items-center bg-barber-card p-1 rounded-xl border border-barber-border order-3 sm:order-2 w-full sm:w-auto">
+          <button onclick="switchTab('barber')" id="tab-barber" class="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all bg-barber-surface text-barber-goldLight border border-barber-gold/30 shadow">
+            <i data-lucide="store" class="w-3.5 h-3.5"></i>
+            <span>Panel Barbero</span>
+          </button>
+          <button onclick="switchTab('client')" id="tab-client" class="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all text-zinc-400 hover:text-zinc-200">
+            <i data-lucide="smartphone" class="w-3.5 h-3.5"></i>
+            <span>Vista Tarjetas</span>
+          </button>
+          <button onclick="switchTab('logs')" id="tab-logs" class="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all text-zinc-400 hover:text-zinc-200 relative">
+            <i data-lucide="message-circle" class="w-3.5 h-3.5"></i>
+            <span>Avisos Auto</span>
+            <span id="logs-badge" class="ml-1 px-1.5 py-0.2 text-[10px] rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-bold">0</span>
+          </button>
+        </nav>
+
+        <!-- Botón Cerrar Sesión -->
+        <button onclick="logout()" class="order-2 sm:order-3 px-3 py-2 rounded-xl bg-barber-card hover:bg-zinc-800 border border-barber-border text-xs font-semibold text-zinc-300 hover:text-white transition flex items-center gap-1.5">
+          <i data-lucide="log-out" class="w-3.5 h-3.5 text-zinc-400"></i>
+          <span>Salir</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Contenido Principal -->
+    <main class="flex-1 max-w-5xl w-full mx-auto px-4 py-6 sm:py-8">
+
+      <!-- ==================== VISTA CLIENTE ==================== -->
+      <section id="view-client" class="space-y-6">
+        <!-- Barra superior de simulación QR (SOLO VISIBLE SI ENTRA EL BARBERO) -->
+        <div id="barber-client-switcher-bar" class="hidden bg-barber-card border border-barber-border rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div class="flex items-center gap-3">
+            <div class="w-9 h-9 rounded-lg bg-barber-gold/10 border border-barber-gold/30 flex items-center justify-center text-barber-gold shrink-0">
+              <i data-lucide="eye" class="w-5 h-5"></i>
+            </div>
+            <div>
+              <p class="text-xs font-semibold text-zinc-200">Modo Previsualización de Tarjetas (Vista Barbero)</p>
+              <p class="text-[11px] text-zinc-400">Selecciona cualquier cliente para ver cómo ve su tarjeta desde su teléfono:</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 w-full sm:w-auto">
+            <select id="client-selector" onchange="selectClient(this.value)" class="flex-1 sm:w-52 bg-barber-surface border border-barber-border text-xs text-zinc-200 rounded-xl px-3 py-2 focus:outline-none focus:border-barber-gold">
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <!-- Tarjeta VIP Digital del Cliente -->
+          <div class="lg:col-span-7 space-y-4">
+            <div class="card-metallic border border-barber-gold/30 rounded-3xl p-6 sm:p-7 relative overflow-hidden">
+              <div class="absolute -right-12 -top-12 w-40 h-40 rounded-full bg-barber-gold/5 blur-2xl pointer-events-none"></div>
+              
+              <div class="flex items-start justify-between gap-4 mb-6">
+                <div>
+                  <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-barber-gold/10 border border-barber-gold/25 text-[10px] font-bold uppercase tracking-widest text-barber-goldLight mb-2">
+                    <i data-lucide="crown" class="w-3 h-3"></i>
+                    <span>Miembro VIP</span>
+                  </div>
+                  <h2 id="card-client-name" class="text-2xl font-bold text-white tracking-tight">Mateo Gómez</h2>
+                  <p id="card-client-phone" class="text-xs text-zinc-400 mt-0.5">351 482-1904</p>
+                </div>
+                <div class="text-right">
+                  <span class="text-[11px] uppercase tracking-wider text-zinc-400 block">Progreso</span>
+                  <span id="card-stamp-count" class="text-2xl font-display font-bold gold-text-gradient">4 / 5</span>
+                </div>
+              </div>
+
+              <!-- Leyenda de Premios Escalonados -->
+              <div class="flex flex-wrap items-center gap-2 mb-4">
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-[11px] font-semibold text-emerald-300">
+                  <i data-lucide="percent" class="w-3 h-3"></i> 3er corte: 10% OFF
+                </span>
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-barber-gold/10 border border-barber-gold/25 text-[11px] font-semibold text-barber-goldLight">
+                  <i data-lucide="gift" class="w-3 h-3"></i> 5to corte: GRATIS
+                </span>
+              </div>
+
+              <!-- Grid de 5 Sellos -->
+              <div class="bg-black/40 border border-white/5 rounded-2xl p-4 sm:p-5 mb-5">
+                <div id="stamps-grid" class="grid grid-cols-5 gap-2.5 sm:gap-3.5">
+                  <!-- Se renderiza dinámicamente -->
+                </div>
+              </div>
+
+              <!-- Mensaje dinámico de estado -->
+              <div id="card-status-banner" class="rounded-xl p-3.5 flex items-center justify-between gap-3 bg-barber-surface/90 border border-barber-border">
+                <!-- Se renderiza dinámicamente -->
+              </div>
+
+              <!-- Pie de tarjeta con QR personal y última visita -->
+              <div class="mt-6 pt-5 border-t border-white/10 flex items-center justify-between gap-4">
+                <div class="space-y-1">
+                  <p class="text-[11px] text-zinc-400 uppercase tracking-wider">Último corte</p>
+                  <p id="card-last-visit" class="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
+                    <i data-lucide="calendar" class="w-3.5 h-3.5 text-barber-gold"></i>
+                    <span>Hace 12 días</span>
+                  </p>
+                  <p class="text-[11px] text-zinc-500">Muestra este QR al barbero al pagar</p>
+                </div>
+                <div id="client-qr-box" class="bg-white p-2 rounded-xl shadow-md shrink-0" title="Código QR personal del cliente">
+                  <!-- SVG QR generado dinámicamente -->
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Columna Derecha: Referidos & Info / Simulador -->
+          <div class="lg:col-span-5 space-y-4">
+            
+            <!-- Regla 2: Trae un amigo = +1 Corte -->
+            <div class="bg-barber-card border border-barber-border rounded-2xl p-5 space-y-4">
+              <div class="flex items-start gap-3">
+                <div class="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+                  <i data-lucide="users" class="w-5 h-5"></i>
+                </div>
+                <div>
+                  <div class="flex items-center gap-2">
+                    <h3 class="text-sm font-bold text-white">Trae un amigo = +1 Corte</h3>
+                    <span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">+1 SELLO</span>
+                  </div>
+                  <p class="text-xs text-zinc-400 mt-1 leading-relaxed">
+                    Cuando un amigo nuevo viene y se corta usando tu código VIP, <strong class="text-zinc-200">sumas +1 corte extra</strong> en tu tarjeta para llegar más rápido a tu 10% OFF y corte gratis.
+                  </p>
+                </div>
+              </div>
+
+              <div class="bg-barber-surface border border-barber-border rounded-xl p-3 flex items-center justify-between gap-2">
+                <div>
+                  <span class="text-[10px] uppercase tracking-wider text-zinc-400 block">Tu código de invitación</span>
+                  <span id="client-ref-code" class="font-mono font-bold text-sm text-barber-goldLight tracking-wider">MATEO-VIP</span>
+                </div>
+                <div class="flex items-center gap-2">
+                  <button onclick="copyReferralCode()" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-medium text-zinc-200 transition flex items-center gap-1.5">
+                    <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                    <span>Copiar</span>
+                  </button>
+                  <button onclick="shareWhatsAppReferral()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white transition flex items-center gap-1.5">
+                    <i data-lucide="share-2" class="w-3.5 h-3.5"></i>
+                    <span>Invitar</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Recordatorio de Fade (4 Semanas) -->
+            <div class="bg-barber-card border border-barber-border rounded-2xl p-5 space-y-3">
+              <div class="flex items-start gap-3">
+                <div class="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
+                  <i data-lucide="clock" class="w-5 h-5"></i>
+                </div>
+                <div>
+                  <h3 class="text-sm font-bold text-white">Recordatorio de Fade (4 Semanas)</h3>
+                  <p class="text-xs text-zinc-400 mt-1 leading-relaxed">
+                    Cuando pasan 28 días desde tu último corte y el degradado empieza a perder forma, te enviamos un aviso por WhatsApp para que no pierdas tu estilo.
+                  </p>
+                </div>
+              </div>
+
+              <!-- Botón simulador SOLO VISIBLE PARA BARBERO -->
+              <button id="btn-simulate-4weeks" onclick="simulateFourWeeks()" class="hidden w-full py-2.5 px-4 rounded-xl bg-barber-surface hover:bg-zinc-800 border border-barber-gold/30 text-xs font-semibold text-barber-goldLight transition flex items-center justify-center gap-2">
+                <i data-lucide="fast-forward" class="w-4 h-4"></i>
+                <span>Simular paso de 4 semanas sin venir (Test)</span>
+              </button>
+            </div>
+
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== PANEL BARBERO ==================== -->
+      <section id="view-barber" class="hidden space-y-6">
+        <!-- Métricas rápidas -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div class="bg-barber-card border border-barber-border rounded-2xl p-4">
+            <span class="text-[11px] text-zinc-400 block">Clientes Activos</span>
+            <span id="stat-total-clients" class="text-2xl font-bold text-white mt-1 block">0</span>
+          </div>
+          <div class="bg-barber-card border border-barber-border rounded-2xl p-4">
+            <span class="text-[11px] text-zinc-400 block">Premios Disponibles</span>
+            <span id="stat-ready-free" class="text-2xl font-bold text-barber-goldLight mt-1 block">0</span>
+          </div>
+          <div class="bg-barber-card border border-barber-border rounded-2xl p-4">
+            <span class="text-[11px] text-zinc-400 block">Con Fade Vencido (+28d)</span>
+            <span id="stat-overdue" class="text-2xl font-bold text-amber-400 mt-1 block">0</span>
+          </div>
+          <div class="bg-barber-card border border-barber-border rounded-2xl p-4">
+            <span class="text-[11px] text-zinc-400 block">Sellos Otorgados</span>
+            <span id="stat-total-stamps" class="text-2xl font-bold text-emerald-400 mt-1 block">0</span>
+          </div>
+        </div>
+
+        <!-- Barra de herramientas del Barbero -->
+        <div class="bg-barber-card border border-barber-border rounded-2xl p-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+          <div class="relative flex-1">
+            <i data-lucide="search" class="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+            <input type="text" id="barber-search" oninput="renderBarberList()" placeholder="Buscar cliente por nombre, teléfono o código VIP..." class="w-full bg-barber-surface border border-barber-border rounded-xl pl-10 pr-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-barber-gold">
+          </div>
+          <div class="flex items-center gap-2">
+            <button onclick="runRetentionSweep()" class="px-3.5 py-2.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-xs font-semibold text-amber-300 transition flex items-center gap-1.5">
+              <i data-lucide="bell-ring" class="w-4 h-4"></i>
+              <span>Revisión 28 días</span>
+            </button>
+            <button onclick="openNewClientModal()" class="px-4 py-2.5 rounded-xl gold-gradient text-black text-xs font-bold shadow hover:opacity-95 transition flex items-center gap-1.5">
+              <i data-lucide="plus" class="w-4 h-4 stroke-[2.5]"></i>
+              <span>Alta Cliente</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Lista de Clientes en Mostrador -->
+        <div id="barber-clients-list" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <!-- Se renderiza dinámicamente -->
+        </div>
+      </section>
+
+      <!-- ==================== CENTRO DE AUTOMATIZACIONES ==================== -->
+      <section id="view-logs" class="hidden space-y-5">
+        <div class="bg-barber-card border border-barber-border rounded-2xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div>
+            <h2 class="text-base font-bold text-white flex items-center gap-2">
+              <i data-lucide="bot" class="w-5 h-5 text-emerald-400"></i>
+              <span>Motor de Mensajes Automáticos (WhatsApp / Push)</span>
+            </h2>
+            <p class="text-xs text-zinc-400 mt-1">
+              Registro en tiempo real de cada disparo automático: avisos por 10% OFF (3er corte), Corte Gratis (5to corte), +1 corte por traer un amigo y repaso de fade a las 4 semanas.
+            </p>
+          </div>
+          <button onclick="clearLogs()" class="px-3 py-1.5 rounded-lg bg-barber-surface hover:bg-zinc-800 border border-barber-border text-xs text-zinc-400 hover:text-white transition shrink-0">
+            Limpiar historial
+          </button>
+        </div>
+
+        <div id="automation-logs-list" class="space-y-3">
+          <!-- Se renderiza dinámicamente -->
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Modal Nuevo Cliente (Desde Panel Barbero) -->
+  <div id="modal-new-client" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-barber-card border border-barber-border rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-white flex items-center gap-2">
+          <i data-lucide="user-plus" class="w-4 h-4 text-barber-gold"></i>
+          <span>Registrar Cliente en Tarjeta Digital</span>
+        </h3>
+        <button onclick="closeNewClientModal()" class="text-zinc-400 hover:text-white">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <form onsubmit="handleCreateClient(event)" class="space-y-3.5">
+        <div>
+          <label class="block text-xs font-medium text-zinc-300 mb-1">Nombre y Apellido *</label>
+          <input type="text" id="new-name" required placeholder="Ej: Lucas Fernández" class="w-full bg-barber-surface border border-barber-border rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-barber-gold">
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-zinc-300 mb-1">WhatsApp / Teléfono *</label>
+          <input type="tel" id="new-phone" required placeholder="Ej: 351 555-0192" class="w-full bg-barber-surface border border-barber-border rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-barber-gold">
+        </div>
+        <div class="bg-emerald-500/5 border border-emerald-500/20 rounded-xl p-3 space-y-2">
+          <label class="block text-xs font-semibold text-emerald-400 flex items-center gap-1.5">
+            <i data-lucide="users" class="w-3.5 h-3.5"></i>
+            <span>¿Viene invitado por un amigo? (Opcional)</span>
+          </label>
+          <input type="text" id="new-ref-code" placeholder="Código del amigo (ej: MATEO-VIP)" class="w-full bg-barber-surface border border-barber-border rounded-lg px-3 py-2 text-xs text-white uppercase placeholder:normal-case focus:outline-none focus:border-emerald-500">
+          <p class="text-[11px] text-zinc-400">Al registrarse y cortarse con un código válido, el amigo que lo invitó suma <strong class="text-emerald-300">+1 corte</strong> en su tarjeta.</p>
+        </div>
+
+        <div class="flex items-center justify-end gap-2 pt-2">
+          <button type="button" onclick="closeNewClientModal()" class="px-4 py-2 rounded-xl bg-barber-surface text-xs font-medium text-zinc-300 hover:text-white">Cancelar</button>
+          <button type="submit" class="px-4 py-2 rounded-xl gold-gradient text-black text-xs font-bold shadow">Crear Tarjeta VIP</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Seleccionar Amigo que Invitó (+1 Corte al Referente) -->
+  <div id="modal-referral-pair" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-barber-card border border-barber-border rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-white flex items-center gap-2">
+          <i data-lucide="users" class="w-4 h-4 text-emerald-400"></i>
+          <span>Premiar Amigo que Invitó (+1 Corte)</span>
+        </h3>
+        <button onclick="closeReferralPairModal()" class="text-zinc-400 hover:text-white">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <p class="text-xs text-zinc-300">
+        Cliente nuevo que se corta hoy: <strong id="pair-primary-name" class="text-barber-goldLight"></strong> (+1 sello). Selecciona qué amigo lo invitó para sumarle <strong class="text-emerald-400">+1 corte</strong> a su tarjeta:
+      </p>
+      <div class="space-y-3">
+        <select id="pair-friend-select" class="w-full bg-barber-surface border border-barber-border rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-emerald-500">
+        </select>
+        <div class="flex items-center justify-end gap-2 pt-2">
+          <button onclick="closeReferralPairModal()" class="px-4 py-2 rounded-xl bg-barber-surface text-xs font-medium text-zinc-300">Cancelar</button>
+          <button onclick="confirmReferralPair()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow">Confirmar +1 Corte</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ==================== CONFIGURACIÓN & PERSISTENCIA ====================
+    const STORAGE_KEY = 'barber_club_state_v4';
+    const BARBER_PIN = '1234'; // PIN de acceso para el barbero
+
+    const defaultState = {
+      session: null, // { role: 'client' | 'barber', clientId?: string }
+      selectedClientId: 'c1',
+      clients: [
+        {
+          id: 'c1',
+          name: 'Mateo Gómez',
+          phone: '351 482-1904',
+          stamps: 4,
+          discount10Redeemed: true,
+          refCode: 'MATEO-VIP',
+          daysSinceLastVisit: 12,
+          fadeAlertSent: false
+        },
+        {
+          id: 'c2',
+          name: 'Julián Paredes',
+          phone: '351 619-3320',
+          stamps: 3,
+          discount10Redeemed: false,
+          refCode: 'JULIAN-VIP',
+          daysSinceLastVisit: 9,
+          fadeAlertSent: false
+        },
+        {
+          id: 'c3',
+          name: 'Tomás Villalba',
+          phone: '351 304-8871',
+          stamps: 2,
+          discount10Redeemed: false,
+          refCode: 'TOMAS-VIP',
+          daysSinceLastVisit: 29,
+          fadeAlertSent: false
+        },
+        {
+          id: 'c4',
+          name: 'Facundo Ríos',
+          phone: '351 740-1129',
+          stamps: 5,
+          discount10Redeemed: true,
+          refCode: 'FACU-VIP',
+          daysSinceLastVisit: 4,
+          fadeAlertSent: false
+        }
+      ],
+      logs: [
+        {
+          id: 'l1',
+          time: 'Hoy, 14:20',
+          clientName: 'Mateo Gómez',
+          phone: '351 482-1904',
+          trigger: 'Falta 1 sello (4/5)',
+          message: '🔥 ¡Mateo! Te falta solo 1 sello para tu corte GRATIS en BARBER CLUB. ¿Reservamos tu lugar esta semana?'
+        },
+        {
+          id: 'l2',
+          time: 'Hoy, 11:05',
+          clientName: 'Julián Paredes',
+          phone: '351 619-3320',
+          trigger: '10% OFF Desbloqueado (3/5)',
+          message: '✂️ ¡Crack Julián! Ya tienes 3 sellos y desbloqueaste un 10% DE DESCUENTO para tu próximo corte (y sigues sumando para el corte gratis al 5to).'
+        }
+      ]
+    };
+
+    let state = loadState();
+    let pairingPrimaryId = null;
+    let pendingNewClientRegistration = false;
+
+    function loadState() {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) return JSON.parse(saved);
+      } catch (e) {}
+      return JSON.parse(JSON.stringify(defaultState));
+    }
+
+    function saveState() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      updateBadges();
+    }
+
+    function normalizePhone(phoneStr) {
+      return (phoneStr || '').replace(/\D/g, '');
+    }
+
+    // ==================== LÓGICA DE LOGIN & SESIÓN ====================
+    function switchLoginRole(role) {
+      const tabClient = document.getElementById('login-tab-client');
+      const tabBarber = document.getElementById('login-tab-barber');
+      const formClient = document.getElementById('form-login-client');
+      const formBarber = document.getElementById('form-login-barber');
+
+      if (role === 'client') {
+        tabClient.className = 'py-2.5 rounded-lg text-xs font-bold transition-all bg-barber-surface text-barber-goldLight border border-barber-gold/30 shadow flex items-center justify-center gap-2';
+        tabBarber.className = 'py-2.5 rounded-lg text-xs font-bold transition-all text-zinc-400 hover:text-zinc-200 flex items-center justify-center gap-2';
+        formClient.classList.remove('hidden');
+        formBarber.classList.add('hidden');
+      } else {
+        tabBarber.className = 'py-2.5 rounded-lg text-xs font-bold transition-all bg-barber-surface text-barber-goldLight border border-barber-gold/30 shadow flex items-center justify-center gap-2';
+        tabClient.className = 'py-2.5 rounded-lg text-xs font-bold transition-all text-zinc-400 hover:text-zinc-200 flex items-center justify-center gap-2';
+        formBarber.classList.remove('hidden');
+        formClient.classList.add('hidden');
+        document.getElementById('barber-pin-error').classList.add('hidden');
+      }
+      lucide.createIcons();
+    }
+
+    function renderQuickClientPills() {
+      const container = document.getElementById('quick-client-pills');
+      if (!container) return;
+      container.innerHTML = state.clients.slice(0, 4).map(c => `
+        <button type="button" onclick="quickLoginClient('${c.id}')" class="px-2.5 py-1 rounded-lg bg-barber-surface hover:bg-zinc-800 border border-barber-border text-[11px] text-zinc-300 transition flex items-center gap-1.5">
+          <span class="font-semibold text-barber-goldLight">${c.name.split(' ')[0]}</span>
+          <span class="text-zinc-500">(${c.phone})</span>
+        </button>
+      `).join('');
+    }
+
+    function quickLoginClient(clientId) {
+      const client = state.clients.find(c => c.id === clientId);
+      if (!client) return;
+      state.session = { role: 'client', clientId: client.id };
+      state.selectedClientId = client.id;
+      saveState();
+      applySessionView();
+    }
+
+    function handleClientLogin(e) {
+      e.preventDefault();
+      const rawPhone = document.getElementById('login-phone-input').value.trim();
+      const cleanInput = normalizePhone(rawPhone);
+      if (!cleanInput) return;
+
+      const existingClient = state.clients.find(c => {
+        const storedClean = normalizePhone(c.phone);
+        return storedClean === cleanInput || (cleanInput.length >= 7 && storedClean.endsWith(cleanInput.slice(-8)));
+      });
+
+      if (existingClient) {
+        pendingNewClientRegistration = false;
+        document.getElementById('login-new-client-fields').classList.add('hidden');
+        state.session = { role: 'client', clientId: existingClient.id };
+        state.selectedClientId = existingClient.id;
+        saveState();
+        applySessionView();
+        return;
+      }
+
+      const newFieldsDiv = document.getElementById('login-new-client-fields');
+      const nameInput = document.getElementById('login-new-name');
+
+      if (!pendingNewClientRegistration) {
+        pendingNewClientRegistration = true;
+        newFieldsDiv.classList.remove('hidden');
+        nameInput.required = true;
+        nameInput.focus();
+        document.getElementById('btn-login-client').innerHTML = `<span>Crear mi Tarjeta VIP</span><i data-lucide="sparkles" class="w-4 h-4"></i>`;
+        lucide.createIcons();
+        return;
+      }
+
+      const name = nameInput.value.trim();
+      if (!name) return;
+      const refInput = document.getElementById('login-new-ref').value.trim().toUpperCase();
+
+      const firstNameClean = name.split(' ')[0].toUpperCase().replace(/[^A-Z]/g, '') || 'CLUB';
+      const newCode = `${firstNameClean}-${Math.floor(10 + Math.random() * 89)}`;
+      const newId = 'c_' + Date.now();
+
+      const referrer = refInput ? state.clients.find(c => c.refCode === refInput) : null;
+
+      const newClient = {
+        id: newId,
+        name,
+        phone: rawPhone,
+        stamps: 1, // Su primer corte de alta
+        discount10Redeemed: false,
+        refCode: newCode,
+        daysSinceLastVisit: 0,
+        fadeAlertSent: false
+      };
+
+      state.clients.unshift(newClient);
+
+      if (referrer) {
+        // El amigo que lo trajo suma +1 corte
+        addStampsToClient(referrer.id, 1, 'referral', name.split(' ')[0]);
+        triggerAutomation(
+          newClient,
+          'Bienvenida con Código Amigo',
+          `💈 ¡Bienvenido a BARBER CLUB, ${name.split(' ')[0]}! Activaste tu tarjeta (1/5) con el código de ${referrer.name.split(' ')[0]}, quien ya sumó +1 corte por invitarte.`
+        );
+      } else {
+        triggerAutomation(
+          newClient,
+          'Tarjeta Digital Activada',
+          `💈 ¡Bienvenido a BARBER CLUB, ${name.split(' ')[0]}! Tu tarjeta digital está activa (1/5). Al 3er corte tienes 10% OFF y al 5to corte GRATIS.`
+        );
+      }
+
+      // Resetear formulario login
+      pendingNewClientRegistration = false;
+      newFieldsDiv.classList.add('hidden');
+      nameInput.required = false;
+      nameInput.value = '';
+      document.getElementById('login-new-ref').value = '';
+      document.getElementById('login-phone-input').value = '';
+      document.getElementById('btn-login-client').innerHTML = `<span>Entrar a mi Tarjeta</span><i data-lucide="arrow-right" class="w-4 h-4"></i>`;
+
+      state.session = { role: 'client', clientId: newId };
+      state.selectedClientId = newId;
+      saveState();
+      applySessionView();
+    }
+
+    function handleBarberLogin(e) {
+      e.preventDefault();
+      const pin = document.getElementById('login-barber-pin').value.trim();
+      const errorMsg = document.getElementById('barber-pin-error');
+
+      if (pin === BARBER_PIN) {
+        errorMsg.classList.add('hidden');
+        document.getElementById('login-barber-pin').value = '';
+        state.session = { role: 'barber' };
+        saveState();
+        applySessionView();
+      } else {
+        errorMsg.classList.remove('hidden');
+      }
+    }
+
+    function logout() {
+      state.session = null;
+      pendingNewClientRegistration = false;
+      document.getElementById('login-new-client-fields').classList.add('hidden');
+      document.getElementById('login-phone-input').value = '';
+      document.getElementById('btn-login-client').innerHTML = `<span>Entrar a mi Tarjeta</span><i data-lucide="arrow-right" class="w-4 h-4"></i>`;
+      saveState();
+      applySessionView();
+    }
+
+    function applySessionView() {
+      const loginScreen = document.getElementById('login-screen');
+      const appShell = document.getElementById('app-shell');
+
+      if (!state.session) {
+        loginScreen.classList.remove('hidden');
+        appShell.classList.add('hidden');
+        renderQuickClientPills();
+        lucide.createIcons();
+        return;
+      }
+
+      loginScreen.classList.add('hidden');
+      appShell.classList.remove('hidden');
+
+      const barberNav = document.getElementById('barber-nav-tabs');
+      const barberSwitcherBar = document.getElementById('barber-client-switcher-bar');
+      const btnSim4Weeks = document.getElementById('btn-simulate-4weeks');
+      const roleSubtitle = document.getElementById('header-role-subtitle');
+
+      if (state.session.role === 'client') {
+        barberNav.classList.add('hidden');
+        barberSwitcherBar.classList.add('hidden');
+        btnSim4Weeks.classList.add('hidden');
+        roleSubtitle.textContent = 'Mi Tarjeta VIP';
+
+        state.selectedClientId = state.session.clientId;
+        switchTab('client');
+      } else {
+        barberNav.classList.remove('hidden');
+        barberSwitcherBar.classList.remove('hidden');
+        btnSim4Weeks.classList.remove('hidden');
+        roleSubtitle.textContent = 'Panel de Control Barbero';
+
+        switchTab('barber');
+      }
+
+      lucide.createIcons();
+    }
+
+    // ==================== NAVEGACIÓN ENTRE PESTAÑAS (BARBERO) ====================
+    function switchTab(tab) {
+      if (state.session?.role === 'client' && tab !== 'client') {
+        tab = 'client';
+      }
+
+      ['client', 'barber', 'logs'].forEach(t => {
+        document.getElementById(`view-${t}`).classList.toggle('hidden', t !== tab);
+        const btn = document.getElementById(`tab-${t}`);
+        if (btn) {
+          if (t === tab) {
+            btn.className = 'flex-1 sm:flex-initial flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all bg-barber-surface text-barber-goldLight border border-barber-gold/30 shadow';
+          } else {
+            btn.className = 'flex-1 sm:flex-initial flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all text-zinc-400 hover:text-zinc-200';
+          }
+        }
+      });
+
+      if (tab === 'client') renderClientView();
+      if (tab === 'barber') renderBarberList();
+      if (tab === 'logs') renderLogsView();
+    }
+
+    // ==================== NOTIFICACIONES WHATSAPP & MOTOR DE REGLAS ====================
+    function triggerAutomation(client, triggerLabel, messageText) {
+      const now = new Date();
+      const timeStr = `Hoy, ${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+
+      state.logs.unshift({
+        id: 'log_' + Date.now() + Math.random().toString(36).slice(2, 6),
+        time: timeStr,
+        clientName: client.name,
+        phone: client.phone,
+        trigger: triggerLabel,
+        message: messageText
+      });
+
+      saveState();
+      if (state.session?.role === 'barber' || state.session?.clientId === client.id) {
+        showWhatsAppToast(client.name, triggerLabel, messageText);
+      }
+    }
+
+    function showWhatsAppToast(clientName, triggerLabel, messageText) {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+      toast.className = 'toast-enter pointer-events-auto bg-[#111B21] border border-emerald-500/40 rounded-2xl p-4 shadow-2xl text-zinc-100';
+      toast.innerHTML = `
+        <div class="flex items-center justify-between gap-2 mb-1.5">
+          <div class="flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+            <span class="text-[11px] font-bold text-emerald-400 uppercase tracking-wider">WhatsApp Auto • ${triggerLabel}</span>
+          </div>
+          <button onclick="this.parentElement.parentElement.remove()" class="text-zinc-400 hover:text-white text-xs">✕</button>
+        </div>
+        <p class="text-[11px] text-zinc-400 mb-1">Para: <strong class="text-zinc-200">${clientName}</strong></p>
+        <div class="bg-[#005C4B]/40 border border-emerald-500/20 rounded-xl p-2.5 text-xs text-zinc-100 leading-relaxed">
+          ${messageText}
+        </div>
+      `;
+      container.appendChild(toast);
+
+      setTimeout(() => {
+        if (toast.parentElement) {
+          toast.style.opacity = '0';
+          toast.style.transform = 'translateX(110%)';
+          toast.style.transition = 'all 0.3s ease';
+          setTimeout(() => toast.remove(), 300);
+        }
+      }, 6500);
+    }
+
+    function addStampsToClient(clientId, amount, reason = 'normal', invitedFriendName = '') {
+      const client = state.clients.find(c => c.id === clientId);
+      if (!client) return;
+
+      const prevStamps = client.stamps;
+      client.stamps = Math.min(5, client.stamps + amount);
+      if (reason === 'normal') {
+        client.daysSinceLastVisit = 0;
+        client.fadeAlertSent = false;
+      }
+
+      if (reason === 'referral') {
+        const friendMention = invitedFriendName ? ` porque ${invitedFriendName} se cortó con tu código` : ' por traer un amigo';
+        triggerAutomation(
+          client,
+          'Amigo Referido (+1 Corte)',
+          `🤝 ¡Sumaste +1 corte extra, ${client.name.split(' ')[0]}!${friendMention}. Ahora tienes ${client.stamps}/5 sellos en BARBER CLUB.`
+        );
+      }
+
+      if (prevStamps < 2 && client.stamps === 2) {
+        triggerAutomation(
+          client,
+          'Falta 1 para 10% OFF (2/5)',
+          `⚡ ¡${client.name.split(' ')[0]}! Te falta solo 1 sello para desbloquear tu 10% DE DESCUENTO en BARBER CLUB.`
+        );
+      } else if (prevStamps < 3 && client.stamps === 3) {
+        triggerAutomation(
+          client,
+          '10% OFF Desbloqueado (3/5)',
+          `✂️ ¡Crack ${client.name.split(' ')[0]}! Llegaste a 3 sellos y desbloqueaste un 10% DE DESCUENTO para tu próximo corte (y sigues sumando hacia el corte gratis al 5to).`
+        );
+      } else if (prevStamps < 4 && client.stamps === 4) {
+        const extraDiscountNote = !client.discount10Redeemed ? ' (además aún tienes tu 10% OFF disponible)' : '';
+        triggerAutomation(
+          client,
+          'Falta 1 para Corte Gratis (4/5)',
+          `🔥 ¡Te falta 1 sello para tu corte GRATIS, ${client.name.split(' ')[0]}!${extraDiscountNote} Ven a completar tu tarjeta.`
+        );
+      } else if (prevStamps < 5 && client.stamps === 5) {
+        triggerAutomation(
+          client,
+          'Corte Gratis Listo (5/5)',
+          `👑 ¡Tarjeta completa (5/5), ${client.name.split(' ')[0]}! Tu próximo corte en BARBER CLUB es 100% GRATIS.`
+        );
+      }
+
+      saveState();
+      renderAll();
+    }
+
+    function redeemDiscount10(clientId) {
+      const client = state.clients.find(c => c.id === clientId);
+      if (!client || client.stamps < 3 || client.discount10Redeemed) return;
+
+      client.discount10Redeemed = true;
+      triggerAutomation(
+        client,
+        '10% OFF Aplicado',
+        `💸 ¡10% de descuento aplicado hoy, ${client.name.split(' ')[0]}! Conservas tus ${client.stamps}/5 sellos para llegar a tu corte GRATIS.`
+      );
+      saveState();
+      renderAll();
+    }
+
+    function redeemFreeCut(clientId) {
+      const client = state.clients.find(c => c.id === clientId);
+      if (!client || client.stamps < 5) return;
+
+      client.stamps = 0;
+      client.discount10Redeemed = false;
+      client.daysSinceLastVisit = 0;
+      client.fadeAlertSent = false;
+
+      triggerAutomation(
+        client,
+        'Corte Gratis Canjeado',
+        `✂️ ¡Disfruta tu corte GRATIS, ${client.name.split(' ')[0]}! Tu tarjeta VIP se reinició (0/5) para empezar una nueva ronda.`
+      );
+
+      saveState();
+      renderAll();
+    }
+
+    function deleteClient(clientId) {
+      const client = state.clients.find(c => c.id === clientId);
+      if (!client) return;
+
+      const confirmed = confirm(`¿Seguro que deseas eliminar a "${client.name}" (${client.phone}) y toda su tarjeta de sellos?`);
+      if (!confirmed) return;
+
+      state.clients = state.clients.filter(c => c.id !== clientId);
+      if (state.selectedClientId === clientId) {
+        state.selectedClientId = state.clients[0]?.id || null;
+      }
+
+      saveState();
+      renderAll();
+      showWhatsAppToast('Cliente Eliminado', 'Gestión Barbero', `Se eliminó la ficha de ${client.name} del sistema.`);
+    }
+
+    // ==================== RENDER VISTA CLIENTE ====================
+    function renderClientView() {
+      const activeClientId = state.session?.role === 'client' ? state.session.clientId : state.selectedClientId;
+      const client = state.clients.find(c => c.id === activeClientId) || state.clients[0];
+
+      if (state.session?.role === 'barber') {
+        const selector = document.getElementById('client-selector');
+        selector.innerHTML = state.clients.length > 0
+          ? state.clients.map(c => `<option value="${c.id}" ${c.id === client?.id ? 'selected' : ''}>${c.name} (${c.stamps}/5)</option>`).join('')
+          : `<option value="">Sin clientes</option>`;
+      }
+
+      if (!client) return;
+
+      document.getElementById('card-client-name').textContent = client.name;
+      document.getElementById('card-client-phone').textContent = client.phone;
+      document.getElementById('card-stamp-count').textContent = `${client.stamps} / 5`;
+      document.getElementById('client-ref-code').textContent = client.refCode;
+      document.getElementById('card-last-visit').innerHTML = `
+        <i data-lucide="calendar" class="w-3.5 h-3.5 text-barber-gold"></i>
+        <span>${client.daysSinceLastVisit === 0 ? 'Hoy mismo' : `Hace ${client.daysSinceLastVisit} días`}</span>
+      `;
+
+      // Renderizar 5 sellos con hitos en el 3 (10% OFF) y en el 5 (GRATIS)
+      const grid = document.getElementById('stamps-grid');
+      let stampsHTML = '';
+      for (let i = 1; i <= 5; i++) {
+        const isFilled = i <= client.stamps;
+        const isThird = i === 3;
+        const isFifth = i === 5;
+
+        if (isFilled) {
+          const activeClass = isThird ? 'stamp-active-emerald' : 'stamp-active';
+          stampsHTML += `
+            <div class="aspect-square rounded-2xl ${activeClass} flex flex-col items-center justify-center text-black shadow-lg transform transition hover:scale-105 relative">
+              <i data-lucide="scissors" class="w-5 h-5 sm:w-6 sm:h-6 stroke-[2.5]"></i>
+              <span class="text-[9px] font-extrabold uppercase mt-1 tracking-tighter">
+                ${isThird ? (client.discount10Redeemed ? 'USADO' : '10% OFF') : isFifth ? 'GRATIS' : `CORTE ${i}`}
+              </span>
+            </div>
+          `;
+        } else {
+          const borderStyle = isThird
+            ? 'border-emerald-500/40 bg-emerald-500/5'
+            : isFifth
+              ? 'border-barber-gold/40 bg-barber-gold/5'
+              : 'border-zinc-700 bg-barber-surface/60';
+          const textStyle = isThird
+            ? 'text-emerald-400'
+            : isFifth
+              ? 'text-barber-goldLight'
+              : 'text-zinc-500';
+          const iconName = isThird ? 'percent' : isFifth ? 'gift' : 'circle-dashed';
+          const labelText = isThird ? '10% OFF' : isFifth ? 'GRATIS' : `#${i}`;
+
+          stampsHTML += `
+            <div class="aspect-square rounded-2xl border-2 border-dashed ${borderStyle} flex flex-col items-center justify-center ${textStyle}">
+              <i data-lucide="${iconName}" class="w-5 h-5"></i>
+              <span class="text-[9px] font-bold uppercase mt-1">${labelText}</span>
+            </div>
+          `;
+        }
+      }
+      grid.innerHTML = stampsHTML;
+
+      // Banner de estado inferior
+      const banner = document.getElementById('card-status-banner');
+      if (client.stamps >= 5) {
+        banner.className = 'rounded-xl p-3.5 flex items-center justify-between gap-3 bg-barber-gold/15 border border-barber-gold pulse-gold';
+        banner.innerHTML = `
+          <div class="flex items-center gap-2.5">
+            <i data-lucide="party-popper" class="w-5 h-5 text-barber-goldLight shrink-0"></i>
+            <p class="text-xs font-bold text-barber-goldLight">¡TARJETA COMPLETA! Tienes un corte 100% GRATIS disponible.</p>
+          </div>
+          <span class="px-2.5 py-1 rounded-lg gold-gradient text-black text-[10px] font-extrabold uppercase shrink-0">Canjeable</span>
+        `;
+      } else if (client.stamps === 4) {
+        const extraTag = !client.discount10Redeemed
+          ? `<span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold shrink-0">+ 10% OFF activo</span>`
+          : '';
+        banner.className = 'rounded-xl p-3.5 flex items-center justify-between gap-3 bg-amber-500/10 border border-amber-500/40';
+        banner.innerHTML = `
+          <div class="flex items-center gap-2.5">
+            <i data-lucide="flame" class="w-5 h-5 text-amber-400 shrink-0"></i>
+            <p class="text-xs font-semibold text-amber-200">¡Te falta solo <strong>1 sello</strong> para tu corte GRATIS!</p>
+          </div>
+          ${extraTag}
+        `;
+      } else if (client.stamps === 3 && !client.discount10Redeemed) {
+        banner.className = 'rounded-xl p-3.5 flex items-center justify-between gap-3 bg-emerald-500/15 border border-emerald-500/40';
+        banner.innerHTML = `
+          <div class="flex items-center gap-2.5">
+            <i data-lucide="badge-percent" class="w-5 h-5 text-emerald-400 shrink-0"></i>
+            <p class="text-xs font-semibold text-emerald-200">¡Tienes un <strong>10% DE DESCUENTO</strong> listo para usar! (Y te faltan 2 sellos para corte gratis).</p>
+          </div>
+          <span class="px-2.5 py-1 rounded-lg bg-emerald-500 text-black text-[10px] font-extrabold uppercase shrink-0">10% OFF</span>
+        `;
+      } else if (client.stamps === 3 && client.discount10Redeemed) {
+        banner.className = 'rounded-xl p-3.5 flex items-center justify-between gap-3 bg-barber-surface/90 border border-barber-border';
+        banner.innerHTML = `
+          <div class="flex items-center gap-2.5">
+            <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400 shrink-0"></i>
+            <p class="text-xs text-zinc-300">10% OFF ya utilizado. ¡Suma <strong>2 sellos más</strong> para llevarte el corte GRATIS!</p>
+          </div>
+        `;
+      } else if (client.stamps === 2) {
+        banner.className = 'rounded-xl p-3.5 flex items-center justify-between gap-3 bg-emerald-500/10 border border-emerald-500/30';
+        banner.innerHTML = `
+          <div class="flex items-center gap-2.5">
+            <i data-lucide="zap" class="w-4 h-4 text-emerald-400 shrink-0"></i>
+            <p class="text-xs text-emerald-200">¡Te falta solo <strong>1 sello</strong> para desbloquear tu <strong>10% de descuento</strong>!</p>
+          </div>
+        `;
+      } else {
+        const to10 = 3 - client.stamps;
+        banner.className = 'rounded-xl p-3.5 flex items-center justify-between gap-3 bg-barber-surface/90 border border-barber-border';
+        banner.innerHTML = `
+          <div class="flex items-center gap-2.5">
+            <i data-lucide="sparkles" class="w-4 h-4 text-barber-gold shrink-0"></i>
+            <p class="text-xs text-zinc-300">Te faltan <strong>${to10} ${to10 === 1 ? 'corte' : 'cortes'}</strong> para tu <strong>10% OFF</strong> y ${5 - client.stamps} para el corte gratis.</p>
+          </div>
+        `;
+      }
+
+      renderClientQR(client.refCode);
+      lucide.createIcons();
+    }
+
+    function renderClientQR(seedText) {
+      const box = document.getElementById('client-qr-box');
+      let hash = 0;
+      for (let i = 0; i < seedText.length; i++) {
+        hash = ((hash << 5) - hash) + seedText.charCodeAt(i);
+        hash |= 0;
+      }
+      const size = 7;
+      let rects = '';
+      for (let r = 0; r < size; r++) {
+        for (let c = 0; c < size; c++) {
+          const isCorner = (r < 2 && c < 2) || (r < 2 && c > size - 3) || (r > size - 3 && c < 2);
+          const bit = ((Math.abs(hash) >> ((r * size + c) % 24)) & 1) === 1;
+          if (isCorner || bit) {
+            rects += `<rect x="${c * 6 + 2}" y="${r * 6 + 2}" width="5" height="5" rx="1" fill="#09090B" />`;
+          }
+        }
+      }
+      box.innerHTML = `<svg width="46" height="46" viewBox="0 0 46 46" xmlns="http://www.w3.org/2000/svg">${rects}</svg>`;
+    }
+
+    function selectClient(id) {
+      state.selectedClientId = id;
+      saveState();
+      renderClientView();
+    }
+
+    function copyReferralCode() {
+      const activeClientId = state.session?.role === 'client' ? state.session.clientId : state.selectedClientId;
+      const client = state.clients.find(c => c.id === activeClientId);
+      if (!client) return;
+      navigator.clipboard?.writeText(client.refCode);
+      showWhatsAppToast(client.name, 'Código Copiado', `Copiaste tu código ${client.refCode}. Si un amigo se corta con tu código, sumas +1 corte extra.`);
+    }
+
+    function shareWhatsAppReferral() {
+      const activeClientId = state.session?.role === 'client' ? state.session.clientId : state.selectedClientId;
+      const client = state.clients.find(c => c.id === activeClientId);
+      if (!client) return;
+      const text = encodeURIComponent(`¡Bro! Ven a cortarte a BARBER CLUB y usa mi código ${client.refCode}. ¡Al 3er corte tienes 10% OFF y al 5to corte GRATIS! 💈✂️`);
+      window.open(`https://wa.me/?text=${text}`, '_blank');
+    }
+
+    function simulateFourWeeks() {
+      if (state.session?.role !== 'barber') return;
+      const client = state.clients.find(c => c.id === state.selectedClientId);
+      if (!client) return;
+
+      client.daysSinceLastVisit = 28;
+      client.fadeAlertSent = true;
+
+      triggerAutomation(
+        client,
+        '4 Semanas sin venir',
+        `💈 ¿Repasamos ese fade, ${client.name.split(' ')[0]}? Ya pasaron 4 semanas desde tu último corte en BARBER CLUB. ¡Escríbenos y te guardamos silla!`
+      );
+
+      saveState();
+      renderClientView();
+    }
+
+    // ==================== RENDER PANEL BARBERO ====================
+    function renderBarberList() {
+      const query = (document.getElementById('barber-search')?.value || '').toLowerCase().trim();
+      const filtered = state.clients.filter(c =>
+        c.name.toLowerCase().includes(query) ||
+        c.phone.toLowerCase().includes(query) ||
+        c.refCode.toLowerCase().includes(query)
+      );
+
+      document.getElementById('stat-total-clients').textContent = state.clients.length;
+      const readyRewardsCount = state.clients.filter(c => c.stamps >= 5 || (c.stamps >= 3 && !c.discount10Redeemed)).length;
+      document.getElementById('stat-ready-free').textContent = readyRewardsCount;
+      document.getElementById('stat-overdue').textContent = state.clients.filter(c => c.daysSinceLastVisit >= 28).length;
+      document.getElementById('stat-total-stamps').textContent = state.clients.reduce((acc, c) => acc + c.stamps, 0);
+
+      const container = document.getElementById('barber-clients-list');
+      if (filtered.length === 0) {
+        container.innerHTML = `<div class="col-span-full text-center py-10 text-xs text-zinc-500">No se encontraron clientes con ese criterio.</div>`;
+        return;
+      }
+
+      container.innerHTML = filtered.map(c => {
+        const isOverdue = c.daysSinceLastVisit >= 28;
+        const canRedeem10 = c.stamps >= 3 && !c.discount10Redeemed && c.stamps < 5;
+        let miniDots = '';
+        for (let i = 1; i <= 5; i++) {
+          const filledColor = i === 3 ? 'bg-emerald-400' : 'bg-barber-gold';
+          miniDots += `<span class="w-4 h-1.5 rounded-full ${i <= c.stamps ? filledColor : 'bg-zinc-800'}"></span>`;
+        }
+
+        let actionButtonsHTML = '';
+        if (c.stamps >= 5) {
+          actionButtonsHTML = `
+            <button onclick="redeemFreeCut('${c.id}')" class="w-full py-2.5 px-3 rounded-xl gold-gradient text-black text-xs font-extrabold flex items-center justify-center gap-1.5 shadow hover:opacity-95 transition">
+              <i data-lucide="gift" class="w-4 h-4"></i>
+              <span>Canjear Corte GRATIS (5/5)</span>
+            </button>
+          `;
+        } else {
+          actionButtonsHTML = `
+            <div class="flex flex-col gap-2">
+              ${canRedeem10 ? `
+                <button onclick="redeemDiscount10('${c.id}')" class="w-full py-2 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-xs font-bold text-emerald-300 flex items-center justify-center gap-1.5 transition">
+                  <i data-lucide="badge-percent" class="w-3.5 h-3.5"></i>
+                  <span>Aplicar 10% OFF (Conserva sellos)</span>
+                </button>
+              ` : ''}
+              <div class="grid grid-cols-2 gap-2">
+                <button onclick="addStampsToClient('${c.id}', 1, 'normal')" class="py-2 px-3 rounded-xl bg-barber-surface hover:bg-zinc-800 border border-barber-border text-xs font-semibold text-white flex items-center justify-center gap-1.5 transition">
+                  <i data-lucide="plus" class="w-3.5 h-3.5 text-barber-gold"></i>
+                  <span>+1 Sello</span>
+                </button>
+                <button onclick="openReferralPairModal('${c.id}')" class="py-2 px-3 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-xs font-semibold text-emerald-400 flex items-center justify-center gap-1.5 transition">
+                  <i data-lucide="users" class="w-3.5 h-3.5"></i>
+                  <span>+1 a Amigo</span>
+                </button>
+              </div>
+            </div>
+          `;
+        }
+
+        return `
+          <div class="bg-barber-card border ${c.stamps >= 5 ? 'border-barber-gold/60' : canRedeem10 ? 'border-emerald-500/40' : 'border-barber-border'} rounded-2xl p-4 flex flex-col justify-between gap-4">
+            <div class="flex items-start justify-between gap-3">
+              <div>
+                <div class="flex items-center gap-2 flex-wrap">
+                  <h4 class="font-bold text-sm text-white">${c.name}</h4>
+                  <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-barber-surface text-zinc-400 border border-barber-border">${c.refCode}</span>
+                  ${c.discount10Redeemed && c.stamps < 5 ? `<span class="text-[10px] px-2 py-0.5 rounded bg-zinc-800 text-zinc-400">10% usado</span>` : ''}
+                </div>
+                <p class="text-xs text-zinc-400 mt-0.5">${c.phone}</p>
+                <div class="flex items-center gap-2 mt-2">
+                  <div class="flex items-center gap-1">${miniDots}</div>
+                  <span class="text-xs font-bold ${c.stamps >= 5 ? 'text-barber-goldLight' : 'text-zinc-300'}">${c.stamps}/5</span>
+                </div>
+              </div>
+
+              <div class="flex flex-col items-end gap-1.5">
+                <button onclick="deleteClient('${c.id}')" title="Eliminar cliente" class="p-1.5 rounded-lg bg-barber-surface hover:bg-rose-500/20 border border-barber-border hover:border-rose-500/40 text-zinc-400 hover:text-rose-400 transition">
+                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                </button>
+                ${isOverdue 
+                  ? `<span class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/15 text-amber-400 border border-amber-500/30 text-[10px] font-bold"><i data-lucide="alert-circle" class="w-3 h-3"></i> ${c.daysSinceLastVisit}d sin venir</span>`
+                  : `<span class="text-[11px] text-zinc-500">Última: ${c.daysSinceLastVisit === 0 ? 'Hoy' : `hace ${c.daysSinceLastVisit}d`}</span>`
+                }
+              </div>
+            </div>
+
+            ${actionButtonsHTML}
+          </div>
+        `;
+      }).join('');
+
+      lucide.createIcons();
+    }
+
+    function runRetentionSweep() {
+      let triggeredCount = 0;
+      state.clients.forEach(c => {
+        if (c.daysSinceLastVisit >= 28 && !c.fadeAlertSent) {
+          c.fadeAlertSent = true;
+          triggeredCount++;
+          triggerAutomation(
+            c,
+            'Revisión 4 Semanas',
+            `💈 ¿Repasamos ese fade, ${c.name.split(' ')[0]}? Llevas ${c.daysSinceLastVisit} días desde tu último corte. ¡Te esperamos en BARBER CLUB!`
+          );
+        }
+      });
+
+      if (triggeredCount === 0) {
+        showWhatsAppToast('Sistema al día', 'Revisión 28 días', 'Todos los clientes con más de 4 semanas ya fueron notificados.');
+      }
+      saveState();
+      renderBarberList();
+    }
+
+    // ==================== MODALES ====================
+    function openNewClientModal() {
+      document.getElementById('modal-new-client').classList.remove('hidden');
+    }
+
+    function closeNewClientModal() {
+      document.getElementById('modal-new-client').classList.add('hidden');
+      document.getElementById('new-name').value = '';
+      document.getElementById('new-phone').value = '';
+      document.getElementById('new-ref-code').value = '';
+    }
+
+    function handleCreateClient(e) {
+      e.preventDefault();
+      const name = document.getElementById('new-name').value.trim();
+      const phone = document.getElementById('new-phone').value.trim();
+      const refInput = document.getElementById('new-ref-code').value.trim().toUpperCase();
+
+      if (!name || !phone) return;
+
+      const firstNameClean = name.split(' ')[0].toUpperCase().replace(/[^A-Z]/g, '') || 'CLUB';
+      const newCode = `${firstNameClean}-${Math.floor(10 + Math.random() * 89)}`;
+      const newId = 'c_' + Date.now();
+
+      const referrer = refInput ? state.clients.find(c => c.refCode === refInput) : null;
+
+      const newClient = {
+        id: newId,
+        name,
+        phone,
+        stamps: 1, // Su 1er corte de hoy
+        discount10Redeemed: false,
+        refCode: newCode,
+        daysSinceLastVisit: 0,
+        fadeAlertSent: false
+      };
+
+      state.clients.unshift(newClient);
+      state.selectedClientId = newId;
+
+      if (referrer) {
+        // El amigo que lo trajo suma +1 corte
+        addStampsToClient(referrer.id, 1, 'referral', name.split(' ')[0]);
+        triggerAutomation(
+          newClient,
+          'Bienvenida con Código Amigo',
+          `💈 ¡Bienvenido a BARBER CLUB, ${name.split(' ')[0]}! Sumaste tu 1er sello (1/5) y ${referrer.name.split(' ')[0]} ganó +1 corte por invitarte.`
+        );
+      } else {
+        triggerAutomation(
+          newClient,
+          'Tarjeta Digital Activada',
+          `💈 ¡Bienvenido a BARBER CLUB, ${name.split(' ')[0]}! Ya sumaste tu 1er sello (1/5). Al 3er corte tienes 10% OFF y al 5to corte GRATIS.`
+        );
+      }
+
+      saveState();
+      closeNewClientModal();
+      renderAll();
+    }
+
+    function openReferralPairModal(primaryClientId) {
+      pairingPrimaryId = primaryClientId;
+      const primary = state.clients.find(c => c.id === primaryClientId);
+      if (!primary) return;
+
+      document.getElementById('pair-primary-name').textContent = primary.name;
+      const others = state.clients.filter(c => c.id !== primaryClientId);
+      const select = document.getElementById('pair-friend-select');
+      select.innerHTML = others.map(c => `<option value="${c.id}">${c.name} (${c.stamps}/5 sellos)</option>`).join('');
+
+      document.getElementById('modal-referral-pair').classList.remove('hidden');
+    }
+
+    function closeReferralPairModal() {
+      pairingPrimaryId = null;
+      document.getElementById('modal-referral-pair').classList.add('hidden');
+    }
+
+    function confirmReferralPair() {
+      const friendId = document.getElementById('pair-friend-select').value;
+      if (!pairingPrimaryId || !friendId) return;
+
+      const newClient = state.clients.find(c => c.id === pairingPrimaryId);
+      addStampsToClient(pairingPrimaryId, 1, 'normal');
+      addStampsToClient(friendId, 1, 'referral', newClient ? newClient.name.split(' ')[0] : '');
+
+      closeReferralPairModal();
+    }
+
+    // ==================== RENDER LOGS ====================
+    function renderLogsView() {
+      const container = document.getElementById('automation-logs-list');
+      if (state.logs.length === 0) {
+        container.innerHTML = `<div class="bg-barber-card border border-barber-border rounded-2xl p-8 text-center text-xs text-zinc-500">No hay mensajes automáticos registrados aún.</div>`;
+        return;
+      }
+
+      container.innerHTML = state.logs.map(log => `
+        <div class="bg-barber-card border border-barber-border rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="space-y-1.5">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[10px] font-bold uppercase">${log.trigger}</span>
+              <span class="text-xs font-bold text-white">${log.clientName}</span>
+              <span class="text-[11px] text-zinc-500">(${log.phone})</span>
+            </div>
+            <p class="text-xs text-zinc-300 bg-barber-surface/80 border border-white/5 rounded-xl px-3 py-2">${log.message}</p>
+          </div>
+          <span class="text-[11px] text-zinc-500 shrink-0 self-end sm:self-center">${log.time}</span>
+        </div>
+      `).join('');
+    }
+
+    function clearLogs() {
+      state.logs = [];
+      saveState();
+      renderLogsView();
+    }
+
+    function updateBadges() {
+      const badge = document.getElementById('logs-badge');
+      if (badge) badge.textContent = state.logs.length;
+    }
+
+    function renderAll() {
+      updateBadges();
+      renderClientView();
+      renderBarberList();
+      renderLogsView();
+    }
+
+    // Inicializar aplicación evaluando la sesión guardada
+    updateBadges();
+    applySessionView();
+  </script>
+</body>
+</html>
